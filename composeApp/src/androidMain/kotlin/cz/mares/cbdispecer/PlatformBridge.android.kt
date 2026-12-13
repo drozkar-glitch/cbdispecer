@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,14 +19,16 @@ fun initAndroidPlatform(context: Context) {
 
 actual suspend fun platformHttpGetText(url: String, timeoutMs: Int): Result<String> =
     withContext(Dispatchers.IO) {
+        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
+                connectTimeout = effTimeout
+                readTimeout = effTimeout
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Connection", "close")
             }
             try {
                 val code = conn.responseCode
@@ -41,13 +44,15 @@ actual suspend fun platformHttpGetText(url: String, timeoutMs: Int): Result<Stri
 
 actual suspend fun platformHttpGetBytes(url: String, timeoutMs: Int): Result<ByteArray> =
     withContext(Dispatchers.IO) {
+        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
+                connectTimeout = effTimeout
+                readTimeout = effTimeout
                 useCaches = false
                 setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Connection", "close")
             }
             try {
                 val code = conn.responseCode
@@ -61,17 +66,19 @@ actual suspend fun platformHttpGetBytes(url: String, timeoutMs: Int): Result<Byt
 
 actual suspend fun platformHttpPostJson(url: String, jsonBody: String, timeoutMs: Int): Result<String> =
     withContext(Dispatchers.IO) {
+        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
             val payload = jsonBody.toByteArray(Charsets.UTF_8)
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
+                connectTimeout = effTimeout
+                readTimeout = effTimeout
                 doOutput = true
                 useCaches = false
                 setFixedLengthStreamingMode(payload.size)
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("Connection", "close")
             }
             try {
                 conn.outputStream.use { it.write(payload) }
