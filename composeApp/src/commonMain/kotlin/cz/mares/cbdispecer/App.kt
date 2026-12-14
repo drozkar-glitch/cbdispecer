@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -68,6 +70,12 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     var activeSlot by remember { mutableStateOf(if (isPreview) 1 else (platformLoadPref("active_slot", "1").toIntOrNull() ?: 1)) }
     val activeBaseUrl = if (activeSlot == 2 && serverUrl2.isNotBlank()) normalizeServerUrl(serverUrl2) else normalizeServerUrl(serverUrl1)
 
+    var selectedWorld by remember {
+        mutableStateOf(if (isPreview) "H" else findWorldSpec(platformLoadPref("selected_world", "H")).letter)
+    }
+    var worldSyncedFromServer by remember { mutableStateOf(isPreview) }
+    var showExtraWorlds by remember { mutableStateOf(false) }
+
     var showServerCfg by remember { mutableStateOf(false) }
     var urlDraft1 by remember { mutableStateOf(serverUrl1) }
     var urlDraft2 by remember { mutableStateOf(serverUrl2) }
@@ -81,25 +89,30 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     var penInput by remember { mutableStateOf("20") }
     var attInput by remember { mutableStateOf("110") }
     var marInput by remember { mutableStateOf("0") }
-    var limitsInitialized by remember { mutableStateOf(false) }
+    var limitsSyncedWorld by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     suspend fun fetchNow() {
         if (isPreview) return
-        platformHttpGetText("$activeBaseUrl/api/status").onSuccess { raw ->
+        platformHttpGetText("$activeBaseUrl/api/status?world=$selectedWorld").onSuccess { raw ->
             val parsed = parseDispecerStatusJson(raw)
             status = parsed
-            if (!limitsInitialized && parsed.bridgeOnline) {
+            if (!worldSyncedFromServer && parsed.activeWorld.isNotBlank()) {
+                selectedWorld = findWorldSpec(parsed.activeWorld).letter
+                worldSyncedFromServer = true
+            }
+            val matchesSelected = parsed.telemetryWorld.isEmpty() || parsed.telemetryWorld == selectedWorld
+            if (parsed.bridgeOnline && matchesSelected && limitsSyncedWorld != selectedWorld) {
                 penInput = parsed.maxPenalty.toString()
                 attInput = parsed.maxAttrition.toString()
                 marInput = parsed.stopMargin.toString()
-                limitsInitialized = true
+                limitsSyncedWorld = selectedWorld
             }
         }.onFailure { err ->
             val permHint = if (!platformHasLocalNetworkPermission()) {
                 "Chybí povolení Místní síť v Androidu • klepni níže na Povolit přístup k místní síti"
             } else {
-                "Nelze se spojit s PC ($activeBaseUrl) • zkontroluj Wi-Fi, VPN nebo oprávnění Místní síť (${err.message ?: "offline"})"
+                "Nelze se spojit s PC (${compactServerHost(activeBaseUrl)}) • zkontroluj Wi-Fi nebo MikroTik VPN (${err.message ?: "offline"})"
             }
             status = status.copy(online = false, engineNote = permHint)
         }
@@ -116,8 +129,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     }
 
     if (!isPreview) {
-        LaunchedEffect(activeBaseUrl, permRevision) {
-            limitsInitialized = false
+        LaunchedEffect(activeBaseUrl, permRevision, selectedWorld) {
             while (true) {
                 fetchNow()
                 delay(900L)
@@ -133,6 +145,10 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
             }
         }
     }
+
+    val activeSpec = findWorldSpec(selectedWorld)
+    val telemetryMatchesWorld = !status.online || status.telemetryWorld.isEmpty() || status.telemetryWorld == activeSpec.letter
+    val visibleTargets = if (telemetryMatchesWorld) status.targets else emptyList()
 
     MaterialTheme(colorScheme = if (useDark) DispecerDarkScheme else DispecerLightScheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -150,11 +166,12 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                 ) {
                     HeaderAndServerCard(
                         status = status,
+                        activeSpec = activeSpec,
                         activeBaseUrl = activeBaseUrl,
                         themeMode = themeMode,
-                        onSelectTheme = { nextMode ->
-                            themeMode = nextMode
-                            if (!isPreview) platformSavePref("theme_mode", nextMode)
+                        onSelectTheme = { next ->
+                            themeMode = next
+                            if (!isPreview) platformSavePref("theme_mode", next)
                         },
                         showServerCfg = showServerCfg,
                         onToggleCfg = {
@@ -182,12 +199,51 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                                 platformSavePref("active_slot", activeSlot.toString())
                             }
                             showServerCfg = false
+                            worldSyncedFromServer = false
+                            limitsSyncedWorld = ""
                             scope.launch { fetchNow() }
+                        }
+                    )
+
+                    WorldsSectionCard(
+                        status = status,
+                        selectedWorld = selectedWorld,
+                        showExtraWorlds = showExtraWorlds,
+                        onToggleExtraWorlds = { showExtraWorlds = !showExtraWorlds },
+                        onSelectWorld = { spec ->
+                            selectedWorld = spec.letter
+                            worldSyncedFromServer = true
+                            limitsSyncedWorld = ""
+                            if (!isPreview) platformSavePref("selected_world", spec.letter)
+                            val msg = if (status.worlds[spec.letter]?.online == true) {
+                                "Přepnuto na ${spec.title} (${spec.czCode})"
+                            } else {
+                                "Vybrán ${spec.title} (${spec.czCode}) • klepni níže pro otevření v novém okně"
+                            }
+                            sendAction("{\"action\":\"select_world\",\"world\":\"${spec.letter}\",\"focusWindow\":true}", msg)
+                        },
+                        onFocusWorldWindow = { spec ->
+                            sendAction(
+                                "{\"action\":\"select_world\",\"world\":\"${spec.letter}\",\"focusWindow\":true}",
+                                "Přepínám okno ${spec.title} (${spec.czCode}) do popředí..."
+                            )
+                        },
+                        onOpenWorldNewWindow = { spec ->
+                            selectedWorld = spec.letter
+                            worldSyncedFromServer = true
+                            if (!isPreview) platformSavePref("selected_world", spec.letter)
+                            val warnOld = if (status.online && !status.multiWorldServer) " (vyžaduje aktualizaci PC serveru)" else ""
+                            sendAction(
+                                "{\"action\":\"open_world_window\",\"world\":\"${spec.letter}\",\"url\":\"${spec.gameUrl}\",\"newWindow\":true}",
+                                "Otevírám ${spec.title} (${spec.czCode}) v novém okně Chrome$warnOld..."
+                            )
                         }
                     )
 
                     StatusSummaryCard(
                         status = status,
+                        activeSpec = activeSpec,
+                        telemetryMatchesWorld = telemetryMatchesWorld,
                         isPreview = isPreview,
                         hasLocalNetPerm = hasLocalNetPerm,
                         actionFeedback = actionFeedback,
@@ -198,10 +254,12 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
 
                     MainControlsCard(
                         status = status,
+                        activeSpec = activeSpec,
+                        telemetryMatchesWorld = telemetryMatchesWorld,
                         onSendAction = ::sendAction
                     )
 
-                    TargetsSectionCard(targets = status.targets)
+                    TargetsSectionCard(targets = visibleTargets)
 
                     LimitsSectionCard(
                         status = status,
@@ -224,8 +282,8 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             attInput = a.toString()
                             marInput = m.toString()
                             sendAction(
-                                "{\"action\":\"browser_patch\",\"patch\":{\"maxPenalty\":$p,\"maxAttrition\":$a,\"stopMargin\":$m}}",
-                                "Limity odeslány: postih $p %, oslabení $a, rezerva $m"
+                                "{\"action\":\"browser_patch\",\"world\":\"${activeSpec.letter}\",\"patch\":{\"maxPenalty\":$p,\"maxAttrition\":$a,\"stopMargin\":$m}}",
+                                "Limity (${activeSpec.title}): postih $p %, oslabení $a, rezerva $m"
                             )
                         }
                     )
@@ -256,6 +314,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
 @Composable
 private fun HeaderAndServerCard(
     status: DispecerStatus,
+    activeSpec: FoeWorldSpec,
     activeBaseUrl: String,
     themeMode: String,
     onSelectTheme: (String) -> Unit,
@@ -274,34 +333,37 @@ private fun HeaderAndServerCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                val dotCol = if (!status.online) ErrRed else if (status.autoToggle) OkGreenBright else WarnAmber
-                Box(Modifier.size(11.dp).clip(CircleShape).background(dotCol))
-                Shield3DLogo(Modifier.size(30.dp))
-                Column {
-                    val titleTxt = if (status.worldLabel.isNotBlank()) "CB Dispečer (${status.worldLabel})" else "CB Dispečer PM"
-                    Text(titleTxt, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = if (status.online) "Online • $activeBaseUrl" else "Čekám na spojení • $activeBaseUrl",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            val dotCol = if (!status.online) ErrRed else if (status.autoToggle) OkGreenBright else WarnAmber
+            Box(Modifier.size(11.dp).clip(CircleShape).background(dotCol))
+            Shield3DLogo(Modifier.size(32.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "CB Dispečer • ${activeSpec.title}",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val hostLabel = compactServerHost(activeBaseUrl)
+                Text(
+                    text = if (status.online) "Online • $hostLabel" else "Offline • $hostLabel",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            ThemeSelectorBar(themeMode, onSelectTheme)
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ThemeSelectorBar(themeMode, onSelectTheme)
+
+        EqualHeightRow {
             SecondaryTileButton(
-                label = if (showServerCfg) "🔼 Skrýt nastavení IP / VPN" else "⚙️ Nastavení IP / VPN serveru",
+                label = if (showServerCfg) "🔼 Skrýt IP / VPN" else "⚙️ Nastavení IP / VPN",
                 highlighted = showServerCfg,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
                 onClick = onToggleCfg
             )
             if (hasSecondSlot) {
@@ -310,7 +372,7 @@ private fun HeaderAndServerCard(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.primary,
                     borderColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier,
+                    modifier = Modifier.fillMaxHeight(),
                     onClick = onToggleSlot
                 )
             }
@@ -321,7 +383,7 @@ private fun HeaderAndServerCard(
             OutlinedTextField(
                 value = urlDraft1,
                 onValueChange = onDraft1Change,
-                label = { Text("Profil 1 (hlavní IP:port, např. 192.168.100.27:17580)") },
+                label = { Text("Profil 1 (hlavní IP:port)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -334,7 +396,7 @@ private fun HeaderAndServerCard(
             )
             if (status.lanUrls.isNotEmpty()) {
                 Text(
-                    text = "Detekované IP na PC: ${status.lanUrls.joinToString(" | ")}",
+                    text = "IP na PC: ${status.lanUrls.joinToString(" | ") { compactServerHost(it) }}",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -354,6 +416,8 @@ private fun HeaderAndServerCard(
 @Composable
 private fun StatusSummaryCard(
     status: DispecerStatus,
+    activeSpec: FoeWorldSpec,
+    telemetryMatchesWorld: Boolean,
     isPreview: Boolean,
     hasLocalNetPerm: Boolean,
     actionFeedback: String,
@@ -365,31 +429,39 @@ private fun StatusSummaryCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val f9Col = if (status.autoToggle) OkGreenBright else WarnAmber
             StatusPill(if (status.autoToggle) "🟢 F9: ZAPNUTO" else "⏸ F9: VYPNUTO", f9Col, f9Col)
-            val attStr = status.attrition?.toString() ?: "?"
+            val attStr = if (telemetryMatchesWorld) (status.attrition?.toString() ?: "?") else "?"
             val limStr = if (status.ignoreLimits) "∞" else status.maxAttrition.toString()
-            val attCol = if (!status.ignoreLimits && (status.attrition ?: 0) >= status.maxAttrition) ErrRed else OkGreenBright
+            val attCol = if (telemetryMatchesWorld && !status.ignoreLimits && (status.attrition ?: 0) >= status.maxAttrition) ErrRed else OkGreenBright
             StatusPill("Oslabení: $attStr / $limStr", attCol, attCol)
-            if (status.seasonRemainingTxt.isNotBlank()) {
+            if (telemetryMatchesWorld && status.seasonRemainingTxt.isNotBlank()) {
                 val seaCol = if (status.campCutoffActive) WarnAmber else OkGreenBright
                 StatusPill("🏁 ${status.seasonRemainingTxt}", seaCol, seaCol)
             }
-            val campsPart = if (status.sessionCampsBuilt > 0) " • 🏰 ${status.sessionCampsBuilt}" else ""
-            StatusPill("Bojů: ${status.sessionFights}$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
+            val fightsVal = if (telemetryMatchesWorld) status.sessionFights else 0
+            val campsPart = if (telemetryMatchesWorld && status.sessionCampsBuilt > 0) " • 🏰 ${status.sessionCampsBuilt}" else ""
+            StatusPill("Bojů: $fightsVal$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
         }
 
-        Text(
-            text = status.statusText.ifBlank { status.engineNote.ifBlank { status.cmd } },
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold
-        )
-        val winInfo = when {
-            !status.online -> "PC server nedostupný"
-            !status.foeWindowFound -> "Prohlížeč s FoE neběží"
-            status.foeForeground -> "Okno FoE v popředí"
-            else -> "Okno FoE na pozadí (připraveno)"
+        val headline = when {
+            !status.online -> status.engineNote
+            !telemetryMatchesWorld -> "${activeSpec.title} (${activeSpec.czCode}) zatím neposílá data • otevři ho v novém okně"
+            else -> status.statusText.ifBlank { status.engineNote.ifBlank { status.cmd } }
         }
-        val mapState = if (status.inCbMap) "Mapa CB aktivní" else "Mimo CB (město)"
-        Text("$winInfo • $mapState • Povel: ${status.cmd}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(headline, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+        val subLine = if (!telemetryMatchesWorld && status.online) {
+            "Na PC teď běží ${findWorldSpec(status.telemetryWorld).title} • pro více světů aktualizuj i PC server"
+        } else {
+            val winInfo = when {
+                !status.online -> "PC server nedostupný"
+                !status.foeWindowFound -> "Okno FoE neběží"
+                status.foeForeground -> "Okno FoE v popředí"
+                else -> "Okno FoE na pozadí"
+            }
+            val mapState = if (status.inCbMap) "Mapa CB aktivní" else "Mimo CB (město)"
+            "${activeSpec.title} • $winInfo • $mapState • ${status.cmd}"
+        }
+        Text(subLine, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         if (!hasLocalNetPerm) {
             ActionTileButton(
@@ -400,21 +472,20 @@ private fun StatusSummaryCard(
                 onClick = onRequestPerm
             )
         } else if (!status.online && !isPreview) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EqualHeightRow {
                 SecondaryTileButton(
-                    label = "🔄 Zkusit spojit hned",
+                    label = "🔄 Spojit hned",
                     highlighted = true,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = onRetryNow
                 )
                 SecondaryTileButton(
-                    label = "⚙️ Oprávnění aplikace",
-                    modifier = Modifier.weight(1f),
+                    label = "⚙️ Oprávnění",
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                     onClick = onOpenAppSettings
                 )
             }
         }
-
         if (actionFeedback.isNotBlank()) {
             Text(actionFeedback, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
         }
@@ -424,40 +495,58 @@ private fun StatusSummaryCard(
 @Composable
 private fun MainControlsCard(
     status: DispecerStatus,
+    activeSpec: FoeWorldSpec,
+    telemetryMatchesWorld: Boolean,
     onSendAction: (String, String) -> Unit
 ) {
+    val worldInCb = telemetryMatchesWorld && status.inCbMap
     DispecerCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EqualHeightRow {
             ActionTileButton(
                 label = if (status.autoToggle) "⏸ Pozastavit F9" else "▶ Zapnout F9",
                 containerColor = if (status.autoToggle) WarnAmber else OkGreen,
                 contentColor = Color.White,
-                modifier = Modifier.weight(1f)
-            ) { onSendAction("{\"action\":\"toggle_auto\"}", "") }
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) { onSendAction("{\"action\":\"toggle_auto\",\"world\":\"${activeSpec.letter}\"}", "") }
             ActionTileButton(
                 label = "🛑 Nouzový STOP",
                 containerColor = ErrRed,
                 contentColor = Color.White,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).fillMaxHeight()
             ) { onSendAction("{\"action\":\"emergency_stop\"}", "Odeslán Nouzový STOP") }
         }
 
         ActionTileButton(
-            label = if (status.inCbMap) "✅ Mapa CB je otevřená (ověřit znovu)" else "⚔️ Vstoupit do CB z města",
-            containerColor = if (status.inCbMap) MaterialTheme.colorScheme.surfaceVariant else AccentCyanLight,
-            contentColor = if (status.inCbMap) OkGreenBright else Color.White,
-            borderColor = if (status.inCbMap) OkGreenBright else AccentCyanLight,
+            label = if (worldInCb) "✅ Mapa CB otevřená (${activeSpec.title})" else "⚔️ Vstoupit do CB z města (${activeSpec.title})",
+            containerColor = if (worldInCb) MaterialTheme.colorScheme.surfaceVariant else AccentCyanLight,
+            contentColor = if (worldInCb) OkGreenBright else Color.White,
+            borderColor = if (worldInCb) OkGreenBright else AccentCyanLight,
             modifier = Modifier.fillMaxWidth()
         ) {
-            onSendAction("{\"action\":\"enter_cb\"}", "Otevírám Cechovní bitvy na PC (${status.cbEntryX}, ${status.cbEntryY})...")
+            onSendAction(
+                "{\"action\":\"enter_cb\",\"world\":\"${activeSpec.letter}\"}",
+                "Otevírám Cechovní bitvy (${activeSpec.title}: ${status.cbEntryX}, ${status.cbEntryY})..."
+            )
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryTileButton("🌐 Probudit / FoE", modifier = Modifier.weight(1f)) {
-                onSendAction("{\"action\":\"wake_foe\"}", "Probouzím prohlížeč s FoE...")
+        EqualHeightRow {
+            SecondaryTileButton(
+                label = "🌐 Probudit ${activeSpec.title}",
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) {
+                onSendAction(
+                    "{\"action\":\"wake_foe\",\"world\":\"${activeSpec.letter}\",\"url\":\"${activeSpec.gameUrl}\"}",
+                    "Probouzím ${activeSpec.title} (${activeSpec.czCode})..."
+                )
             }
-            SecondaryTileButton("🧭 Srovnat (LT)", modifier = Modifier.weight(1f)) {
-                onSendAction("{\"action\":\"align_lt\"}", "Srovnávám mapu CB na LT...")
+            SecondaryTileButton(
+                label = "🧭 Srovnat (LT)",
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) {
+                onSendAction(
+                    "{\"action\":\"align_lt\",\"world\":\"${activeSpec.letter}\"}",
+                    "Srovnávám mapu CB na LT..."
+                )
             }
         }
     }
@@ -468,19 +557,34 @@ private fun MainControlsCard(
             label = if (modeActive) "🗺️ Cíl: VŠECHNY OTEVŘENÉ (🎯 přednost)" else "🎯 Cíl: JEN TERČE (+ ruční)",
             highlighted = modeActive,
             modifier = Modifier.fillMaxWidth()
-        ) { onSendAction("{\"action\":\"browser_patch\",\"patch\":{\"fightUnmarked\":${!modeActive}}}", "") }
+        ) {
+            onSendAction(
+                "{\"action\":\"browser_patch\",\"world\":\"${activeSpec.letter}\",\"patch\":{\"fightUnmarked\":${!modeActive}}}",
+                ""
+            )
+        }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        EqualHeightRow {
             SecondaryTileButton(
                 label = if (status.ignoreLimits) "♾️ Bez limitů: ZAP" else "♾️ Bez limitů: VYP",
                 highlighted = status.ignoreLimits,
-                modifier = Modifier.weight(1f)
-            ) { onSendAction("{\"action\":\"browser_patch\",\"patch\":{\"ignoreLimits\":${!status.ignoreLimits}}}", "") }
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) {
+                onSendAction(
+                    "{\"action\":\"browser_patch\",\"world\":\"${activeSpec.letter}\",\"patch\":{\"ignoreLimits\":${!status.ignoreLimits}}}",
+                    ""
+                )
+            }
             SecondaryTileButton(
                 label = if (status.autoBuildCamps) "🏰 Oblehy: ZAP" else "🏰 Oblehy: VYP",
                 highlighted = status.autoBuildCamps,
-                modifier = Modifier.weight(1f)
-            ) { onSendAction("{\"action\":\"browser_patch\",\"patch\":{\"autoBuildCamps\":${!status.autoBuildCamps}}}", "") }
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            ) {
+                onSendAction(
+                    "{\"action\":\"browser_patch\",\"world\":\"${activeSpec.letter}\",\"patch\":{\"autoBuildCamps\":${!status.autoBuildCamps}}}",
+                    ""
+                )
+            }
         }
     }
 }

@@ -1,5 +1,55 @@
 package cz.mares.cbdispecer
 
+data class FoeWorldSpec(
+    val letter: String,
+    val czCode: String,
+    val title: String,
+    val worldName: String,
+    val isPrimary: Boolean
+) {
+    val gameUrl: String get() = "https://$czCode.forgeofempires.com/game/index"
+}
+
+val ALL_FOE_WORLDS: List<FoeWorldSpec> = listOf(
+    FoeWorldSpec("A", "cz1", "Svět A", "Arvahall", isPrimary = true),
+    FoeWorldSpec("B", "cz2", "Svět B", "Brisgard", isPrimary = true),
+    FoeWorldSpec("H", "cz8", "Svět H", "Houndsmoor", isPrimary = true),
+    FoeWorldSpec("C", "cz3", "Svět C", "Cirgard", isPrimary = false),
+    FoeWorldSpec("D", "cz4", "Svět D", "Dinegu", isPrimary = false),
+    FoeWorldSpec("E", "cz5", "Svět E", "East-Nagach", isPrimary = false),
+    FoeWorldSpec("F", "cz6", "Svět F", "Fel Dranghyr", isPrimary = false),
+    FoeWorldSpec("G", "cz7", "Svět G", "Greifental", isPrimary = false)
+)
+
+fun findWorldSpec(letterOrCode: String): FoeWorldSpec {
+    val clean = letterOrCode.trim().uppercase()
+    ALL_FOE_WORLDS.firstOrNull { it.letter == clean || it.czCode.uppercase() == clean }?.let { return it }
+    if (clean.startsWith("SVĚT ") || clean.startsWith("SVET ")) {
+        val tail = clean.substringAfter(" ").trim().take(1)
+        ALL_FOE_WORLDS.firstOrNull { it.letter == tail }?.let { return it }
+    }
+    return ALL_FOE_WORLDS.first { it.letter == "H" }
+}
+
+fun detectWorldLetterFromUrl(url: String): String? {
+    val low = url.lowercase()
+    return ALL_FOE_WORLDS.firstOrNull { low.contains("${it.czCode}.forgeofempires.com") }?.letter
+}
+
+data class WorldRuntimeInfo(
+    val letter: String,
+    val online: Boolean = false,
+    val windowOpen: Boolean = false,
+    val inCbMap: Boolean = false,
+    val attrition: Int? = null,
+    val maxAttrition: Int = 110,
+    val ignoreLimits: Boolean = false,
+    val statusText: String = "",
+    val cmd: String = "IDLE",
+    val cbEntryX: Int = 1353,
+    val cbEntryY: Int = 342
+)
+
 data class SectorTargetItem(
     val shortName: String,
     val penalty: Int,
@@ -9,11 +59,14 @@ data class SectorTargetItem(
 
 data class DispecerStatus(
     val online: Boolean = false,
+    val multiWorldServer: Boolean = false,
     val autoToggle: Boolean = false,
     val bridgeOnline: Boolean = false,
     val inCbMap: Boolean = false,
     val foeWindowFound: Boolean = false,
     val foeForeground: Boolean = false,
+    val activeWorld: String = "",
+    val telemetryWorld: String = "",
     val cmd: String = "IDLE",
     val engineNote: String = "Připojování k PC serveru...",
     val worldLabel: String = "",
@@ -29,9 +82,10 @@ data class DispecerStatus(
     val seasonRemainingTxt: String = "",
     val sessionFights: Int = 0,
     val sessionCampsBuilt: Int = 0,
-    val cbEntryX: Int = 1155,
-    val cbEntryY: Int = 505,
+    val cbEntryX: Int = 1353,
+    val cbEntryY: Int = 342,
     val targets: List<SectorTargetItem> = emptyList(),
+    val worlds: kotlin.collections.Map<String, WorldRuntimeInfo> = emptyMap(),
     val logs: List<String> = emptyList(),
     val lanUrls: List<String> = emptyList()
 )
@@ -47,35 +101,44 @@ fun normalizeServerUrl(raw: String): String {
     return "${s.substringBefore("://").lowercase()}://$finalHostPort"
 }
 
+fun compactServerHost(url: String): String =
+    url.substringAfter("://").removeSuffix("/")
+
 fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     online = true,
+    multiWorldServer = true,
     autoToggle = true,
     bridgeOnline = true,
     inCbMap = true,
     foeWindowFound = true,
     foeForeground = true,
-    cmd = "WAIT:E2A_913s",
+    activeWorld = "H",
+    telemetryWorld = "H",
+    cmd = "WAIT:E3A_913s",
     engineNote = "CB Autopilot ZAPNUT (F9) • hlídám mapu i na pozadí",
     worldLabel = "Svět H",
-    statusText = "⏳ Čekám na 🎯 E2A: 15:13 (20% OK)",
+    statusText = "⏳ Čekám na 🎯 E3A: 15:13 (20% OK)",
     attrition = 84,
     maxAttrition = 110,
     maxPenalty = 20,
     stopMargin = 0,
     fightUnmarked = true,
     autoBuildCamps = true,
-    seasonRemainingTxt = "9h 22m",
-    sessionFights = 426,
+    seasonRemainingTxt = "7h 54m",
+    sessionFights = 451,
     sessionCampsBuilt = 4,
     targets = listOf(
-        SectorTargetItem("E2A", 20, "🔒 15:13", true),
-        SectorTargetItem("D1B", 20, "142 / 220", false),
-        SectorTargetItem("B2A", 40, "🔒 01:48:10", true)
+        SectorTargetItem("E3A", 20, "🔒 15:13", true),
+        SectorTargetItem("F5C", 20, "119 / 120", true)
+    ),
+    worlds = mapOf(
+        "A" to WorldRuntimeInfo("A", online = true, windowOpen = true, inCbMap = false, attrition = 25, statusText = "Město"),
+        "B" to WorldRuntimeInfo("B", online = false, windowOpen = false),
+        "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, attrition = 84, statusText = "CB aktivní")
     ),
     logs = listOf(
-        "[22:14:02] Server i klavesove zkratky aktivni (F9 / F8 / F7 / Ctrl+Esc)",
-        "[22:15:18] Vstup do Cechovnich bitev uspesny • mapa CB aktivni",
-        "[22:18:44] CB Autopilot ZAPNUT (F9) • hlidam mapu i na pozadi"
+        "[09:30:02] Server i klavesove zkratky aktivni (F9 / F8 / F7 / Ctrl+Esc)",
+        "[09:31:18] Vstup do Cechovnich bitev uspesny • Svět H aktivni"
     )
 )
 
@@ -188,6 +251,8 @@ private class SimpleJsonReader(private val src: String) {
 
 fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val root = runCatching { SimpleJsonReader(rawJson).parseValue() }.getOrNull() ?: return DispecerStatus()
+    val rootFields = (root as? JsonVal.Obj)?.fields.orEmpty()
+    val hasMultiWorld = rootFields.containsKey("worlds") || rootFields.containsKey("activeWorld")
     val tel = root.obj("telemetry")
     val cfg = root.obj("config")
     val cmd = root.str("cmd", "IDLE")
@@ -197,22 +262,80 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         if (sh.isEmpty()) null else SectorTargetItem(sh, o.int("penalty", 0), o.str("label", ""), o.bool("isFocus", false))
     } ?: emptyList()
 
-    val inCb = if ((root as? JsonVal.Obj)?.fields?.containsKey("inCbMap") == true) {
+    val inCb = if (rootFields.containsKey("inCbMap")) {
         root.bool("inCbMap", false)
     } else {
         (tel?.str("activeMap", "") == "gg") || (cmd != "WAIT:MIMO_CB" && cmd != "IDLE")
     }
 
+    val bridgeOn = root.bool("bridgeOnline", false)
+    val foeWin = root.bool("foeWindowFound", false)
+    val defEntryX = cfg?.int("cb_entry_x", 1353) ?: 1353
+    val defEntryY = cfg?.int("cb_entry_y", 342) ?: 342
+
+    val rawTelLetter = tel?.str("worldLetter", "")?.trim()?.uppercase().orEmpty()
+    val telUrlLetter = detectWorldLetterFromUrl(tel?.str("worldUrl", "").orEmpty()).orEmpty()
+    val cfgUrlLetter = detectWorldLetterFromUrl(cfg?.str("default_foe_url", "").orEmpty()).orEmpty()
+    val liveTelWorld = rawTelLetter.ifEmpty { telUrlLetter }
+    val detectedActive = root.str("activeWorld", "").trim().uppercase()
+        .ifEmpty { liveTelWorld }
+        .ifEmpty { cfgUrlLetter }
+        .ifEmpty { "H" }
+
+    val worldsMap = LinkedHashMap<String, WorldRuntimeInfo>()
+    for (wItem in root.arr("worlds")) {
+        val wo = wItem as? JsonVal.Obj ?: continue
+        val ltr = wo.str("letter", "").trim().uppercase()
+        if (ltr.isEmpty()) continue
+        worldsMap[ltr] = WorldRuntimeInfo(
+            letter = ltr,
+            online = wo.bool("online", false),
+            windowOpen = wo.bool("windowOpen", wo.bool("online", false)),
+            inCbMap = wo.bool("inCbMap", false),
+            attrition = wo.intOrNull("attrition"),
+            maxAttrition = wo.int("maxAttrition", 110),
+            ignoreLimits = wo.bool("ignoreLimits", false),
+            statusText = wo.str("statusText", ""),
+            cmd = wo.str("cmd", "IDLE"),
+            cbEntryX = wo.int("cbEntryX", defEntryX),
+            cbEntryY = wo.int("cbEntryY", defEntryY)
+        )
+    }
+
+    if (worldsMap.isEmpty() && liveTelWorld.isNotEmpty() && bridgeOn) {
+        worldsMap[liveTelWorld] = WorldRuntimeInfo(
+            letter = liveTelWorld,
+            online = true,
+            windowOpen = foeWin || bridgeOn,
+            inCbMap = inCb,
+            attrition = tel?.intOrNull("attrition"),
+            maxAttrition = tel?.int("maxAttrition", 110) ?: 110,
+            ignoreLimits = tel?.bool("ignoreLimits", false) ?: false,
+            statusText = tel?.str("statusText", "").orEmpty(),
+            cmd = cmd,
+            cbEntryX = defEntryX,
+            cbEntryY = defEntryY
+        )
+    }
+
+    val activeEntry = worldsMap[detectedActive]
+    val effEntryX = activeEntry?.cbEntryX ?: defEntryX
+    val effEntryY = activeEntry?.cbEntryY ?: defEntryY
+    val effWorldLabel = tel?.str("worldLabel", "").orEmpty().ifBlank { findWorldSpec(detectedActive).title }
+
     return DispecerStatus(
         online = true,
+        multiWorldServer = hasMultiWorld,
         autoToggle = root.bool("autoToggle", false),
-        bridgeOnline = root.bool("bridgeOnline", false),
+        bridgeOnline = bridgeOn,
         inCbMap = inCb,
-        foeWindowFound = root.bool("foeWindowFound", false),
+        foeWindowFound = foeWin,
         foeForeground = root.bool("foeForeground", false),
+        activeWorld = detectedActive,
+        telemetryWorld = liveTelWorld,
         cmd = cmd,
         engineNote = root.str("engineNote", ""),
-        worldLabel = tel?.str("worldLabel", "").orEmpty(),
+        worldLabel = effWorldLabel,
         statusText = tel?.str("statusText", "").orEmpty(),
         attrition = tel?.intOrNull("attrition"),
         maxAttrition = tel?.int("maxAttrition", 110) ?: 110,
@@ -225,9 +348,10 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         seasonRemainingTxt = tel?.str("seasonRemainingTxt", "").orEmpty(),
         sessionFights = tel?.int("sessionFights", 0) ?: 0,
         sessionCampsBuilt = tel?.int("sessionCampsBuilt", 0) ?: 0,
-        cbEntryX = cfg?.int("cb_entry_x", 1155) ?: 1155,
-        cbEntryY = cfg?.int("cb_entry_y", 505) ?: 505,
+        cbEntryX = effEntryX,
+        cbEntryY = effEntryY,
         targets = targets,
+        worlds = worldsMap,
         logs = root.arr("logs").mapNotNull { (it as? JsonVal.Str)?.value },
         lanUrls = root.arr("lanUrls").mapNotNull { (it as? JsonVal.Str)?.value }
     )

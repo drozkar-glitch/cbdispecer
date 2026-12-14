@@ -5,10 +5,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -68,17 +72,45 @@ fun Shield3DLogo(modifier: Modifier = Modifier.size(32.dp)) {
         val w = size.width
         val h = size.height
         val outer = Path().apply {
-            moveTo(w * 0.50f, h * 0.06f); lineTo(w * 0.88f, h * 0.20f); lineTo(w * 0.83f, h * 0.62f)
-            lineTo(w * 0.50f, h * 0.95f); lineTo(w * 0.17f, h * 0.62f); lineTo(w * 0.12f, h * 0.20f); close()
+            moveTo(w * 0.50f, h * 0.06f)
+            lineTo(w * 0.88f, h * 0.20f)
+            lineTo(w * 0.83f, h * 0.62f)
+            lineTo(w * 0.50f, h * 0.95f)
+            lineTo(w * 0.17f, h * 0.62f)
+            lineTo(w * 0.12f, h * 0.20f)
+            close()
         }
-        drawPath(outer, Brush.linearGradient(listOf(Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFB45309)), Offset.Zero, Offset(w, h)))
+        drawPath(
+            path = outer,
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFB45309)),
+                start = Offset.Zero,
+                end = Offset(w, h)
+            )
+        )
         val inner = Path().apply {
-            moveTo(w * 0.50f, h * 0.15f); lineTo(w * 0.79f, h * 0.26f); lineTo(w * 0.75f, h * 0.59f)
-            lineTo(w * 0.50f, h * 0.85f); lineTo(w * 0.25f, h * 0.59f); lineTo(w * 0.21f, h * 0.26f); close()
+            moveTo(w * 0.50f, h * 0.15f)
+            lineTo(w * 0.79f, h * 0.26f)
+            lineTo(w * 0.75f, h * 0.59f)
+            lineTo(w * 0.50f, h * 0.85f)
+            lineTo(w * 0.25f, h * 0.59f)
+            lineTo(w * 0.21f, h * 0.26f)
+            close()
         }
-        drawPath(inner, Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF0284C7), Color(0xFF0C4A6E)), Offset(w * 0.2f, h * 0.15f), Offset(w * 0.8f, h * 0.85f)))
+        drawPath(
+            path = inner,
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF38BDF8), Color(0xFF0284C7), Color(0xFF0C4A6E)),
+                start = Offset(w * 0.2f, h * 0.15f),
+                end = Offset(w * 0.8f, h * 0.85f)
+            )
+        )
         drawCircle(
-            brush = Brush.radialGradient(listOf(Color(0xFF6EE7B7), Color(0xFF10B981), Color(0xFF065F46)), Offset(w * 0.47f, h * 0.45f), w * 0.20f),
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF6EE7B7), Color(0xFF10B981), Color(0xFF065F46)),
+                center = Offset(w * 0.47f, h * 0.45f),
+                radius = w * 0.20f
+            ),
             radius = w * 0.17f,
             center = Offset(w * 0.50f, h * 0.48f)
         )
@@ -93,8 +125,22 @@ fun DispecerCard(modifier: Modifier = Modifier, content: @Composable ColumnScope
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp), content = content)
+        Column(
+            modifier = Modifier.padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            content = content
+        )
     }
+}
+
+@Composable
+fun EqualHeightRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
 }
 
 @Composable
@@ -104,7 +150,15 @@ fun StatusPill(text: String, borderColor: Color, textColor: Color) {
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, borderColor)
     ) {
-        Text(text, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+        Text(
+            text = text,
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }
 
@@ -119,13 +173,21 @@ fun ActionTileButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.defaultMinSize(minHeight = 50.dp),
+        modifier = modifier.defaultMinSize(minHeight = 48.dp),
         shape = RoundedCornerShape(13.dp),
         border = BorderStroke(1.2.dp, borderColor),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
         colors = ButtonDefaults.buttonColors(containerColor = containerColor, contentColor = contentColor)
     ) {
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -149,18 +211,33 @@ fun SecondaryTileButton(
 
 @Composable
 fun ThemeSelectorBar(currentMode: String, onSelect: (String) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf("auto" to "Auto", "light" to "Den", "dark" to "Noc").forEach { (code, title) ->
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        listOf("auto" to "🌗 Auto", "light" to "☀️ Den", "dark" to "🌙 Noc").forEach { (code, title) ->
             val active = currentMode == code
             val brd = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
             val txt = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val bg = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
             Surface(
                 onClick = { onSelect(code) },
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(11.dp),
+                color = bg,
                 border = BorderStroke(if (active) 1.6.dp else 1.dp, brd)
             ) {
-                Text(title, color = txt, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                Text(
+                    text = title,
+                    color = txt,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                )
             }
         }
     }
