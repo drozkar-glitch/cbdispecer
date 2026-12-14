@@ -36,6 +36,17 @@ fun detectWorldLetterFromUrl(url: String): String? {
     return ALL_FOE_WORLDS.firstOrNull { low.contains("${it.czCode}.forgeofempires.com") }?.letter
 }
 
+data class WolServerInfo(
+    val mac: String = "",
+    val ip: String = "",
+    val port: Int = 9,
+    val adapter: String = "",
+    val isWifi: Boolean = true,
+    val wakeArmed: Boolean = false,
+    val magicPacket: String = "",
+    val note: String = ""
+)
+
 data class WorldRuntimeInfo(
     val letter: String,
     val online: Boolean = false,
@@ -84,6 +95,7 @@ data class DispecerStatus(
     val sessionCampsBuilt: Int = 0,
     val cbEntryX: Int = 1353,
     val cbEntryY: Int = 342,
+    val wol: WolServerInfo = WolServerInfo(),
     val targets: List<SectorTargetItem> = emptyList(),
     val worlds: kotlin.collections.Map<String, WorldRuntimeInfo> = emptyMap(),
     val logs: List<String> = emptyList(),
@@ -127,6 +139,16 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     seasonRemainingTxt = "7h 54m",
     sessionFights = 451,
     sessionCampsBuilt = 4,
+    wol = WolServerInfo(
+        mac = "A8:5E:45:C1:88:22",
+        ip = "192.168.100.27",
+        port = 9,
+        adapter = "Realtek 8822BE Wireless LAN 802.11ac PCI-E NIC",
+        isWifi = true,
+        wakeArmed = true,
+        magicPacket = "Enabled",
+        note = "Wi-Fi karta má povolené probouzení ze spánku (Magic Packet)."
+    ),
     targets = listOf(
         SectorTargetItem("E3A", 20, "🔒 15:13", true),
         SectorTargetItem("F5C", 20, "119 / 120", true)
@@ -255,6 +277,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val hasMultiWorld = rootFields.containsKey("worlds") || rootFields.containsKey("activeWorld")
     val tel = root.obj("telemetry")
     val cfg = root.obj("config")
+    val wolObj = root.obj("wol")
     val cmd = root.str("cmd", "IDLE")
     val targets = tel?.arr("targets")?.mapNotNull { item ->
         val o = item as? JsonVal.Obj ?: return@mapNotNull null
@@ -272,6 +295,18 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val foeWin = root.bool("foeWindowFound", false)
     val defEntryX = cfg?.int("cb_entry_x", 1353) ?: 1353
     val defEntryY = cfg?.int("cb_entry_y", 342) ?: 342
+
+    val rawMac = wolObj?.str("mac", "").orEmpty().ifBlank { cfg?.str("wol_mac", "").orEmpty() }
+    val wolInfo = WolServerInfo(
+        mac = normalizeMacAddress(rawMac),
+        ip = wolObj?.str("ip", "").orEmpty(),
+        port = wolObj?.int("port", 9) ?: 9,
+        adapter = wolObj?.str("adapter", "").orEmpty(),
+        isWifi = wolObj?.bool("isWifi", true) ?: true,
+        wakeArmed = wolObj?.bool("wakeArmed", false) ?: false,
+        magicPacket = wolObj?.str("magicPacket", "").orEmpty(),
+        note = wolObj?.str("note", "").orEmpty()
+    )
 
     val rawTelLetter = tel?.str("worldLetter", "")?.trim()?.uppercase().orEmpty()
     val telUrlLetter = detectWorldLetterFromUrl(tel?.str("worldUrl", "").orEmpty()).orEmpty()
@@ -350,6 +385,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         sessionCampsBuilt = tel?.int("sessionCampsBuilt", 0) ?: 0,
         cbEntryX = effEntryX,
         cbEntryY = effEntryY,
+        wol = wolInfo,
         targets = targets,
         worlds = worldsMap,
         logs = root.arr("logs").mapNotNull { (it as? JsonVal.Str)?.value },
