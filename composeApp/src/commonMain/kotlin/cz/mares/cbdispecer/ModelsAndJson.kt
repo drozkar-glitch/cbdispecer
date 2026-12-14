@@ -47,6 +47,17 @@ data class WolServerInfo(
     val note: String = ""
 )
 
+data class BrowserWatchdogInfo(
+    val supported: Boolean = false,
+    val intervalMin: Int = 60,
+    val remainingSec: Int = 3600,
+    val restarting: Boolean = false,
+    val restartCount: Int = 0,
+    val lastRestartTxt: String = "",
+    val idleSec: Int = 0,
+    val note: String = ""
+)
+
 data class WorldRuntimeInfo(
     val letter: String,
     val online: Boolean = false,
@@ -96,6 +107,7 @@ data class DispecerStatus(
     val cbEntryX: Int = 1353,
     val cbEntryY: Int = 342,
     val wol: WolServerInfo = WolServerInfo(),
+    val watchdog: BrowserWatchdogInfo = BrowserWatchdogInfo(),
     val targets: List<SectorTargetItem> = emptyList(),
     val worlds: kotlin.collections.Map<String, WorldRuntimeInfo> = emptyMap(),
     val logs: List<String> = emptyList(),
@@ -139,15 +151,14 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     seasonRemainingTxt = "7h 54m",
     sessionFights = 451,
     sessionCampsBuilt = 4,
-    wol = WolServerInfo(
-        mac = "A8:5E:45:C1:88:22",
-        ip = "192.168.100.27",
-        port = 9,
-        adapter = "Realtek 8822BE Wireless LAN 802.11ac PCI-E NIC",
-        isWifi = true,
-        wakeArmed = true,
-        magicPacket = "Enabled",
-        note = "Wi-Fi karta má povolené probouzení ze spánku (Magic Packet)."
+    watchdog = BrowserWatchdogInfo(
+        supported = true,
+        intervalMin = 60,
+        remainingSec = 2840,
+        restarting = false,
+        restartCount = 2,
+        lastRestartTxt = "21:15",
+        idleSec = 140
     ),
     targets = listOf(
         SectorTargetItem("E3A", 20, "🔒 15:13", true),
@@ -278,6 +289,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val tel = root.obj("telemetry")
     val cfg = root.obj("config")
     val wolObj = root.obj("wol")
+    val wdObj = root.obj("watchdog")
     val cmd = root.str("cmd", "IDLE")
     val targets = tel?.arr("targets")?.mapNotNull { item ->
         val o = item as? JsonVal.Obj ?: return@mapNotNull null
@@ -307,6 +319,25 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         magicPacket = wolObj?.str("magicPacket", "").orEmpty(),
         note = wolObj?.str("note", "").orEmpty()
     )
+
+    val watchdogInfo = if (wdObj != null) {
+        BrowserWatchdogInfo(
+            supported = wdObj.bool("supported", true),
+            intervalMin = wdObj.int("intervalMin", 60),
+            remainingSec = wdObj.int("remainingSec", 0),
+            restarting = wdObj.bool("restarting", false),
+            restartCount = wdObj.int("restartCount", 0),
+            lastRestartTxt = wdObj.str("lastRestartTxt", ""),
+            idleSec = wdObj.int("idleSec", 0),
+            note = wdObj.str("note", "")
+        )
+    } else {
+        BrowserWatchdogInfo(
+            supported = false,
+            intervalMin = cfg?.int("watchdog_interval_min", 0) ?: 0,
+            remainingSec = 0
+        )
+    }
 
     val rawTelLetter = tel?.str("worldLetter", "")?.trim()?.uppercase().orEmpty()
     val telUrlLetter = detectWorldLetterFromUrl(tel?.str("worldUrl", "").orEmpty()).orEmpty()
@@ -386,6 +417,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         cbEntryX = effEntryX,
         cbEntryY = effEntryY,
         wol = wolInfo,
+        watchdog = watchdogInfo,
         targets = targets,
         worlds = worldsMap,
         logs = root.arr("logs").mapNotNull { (it as? JsonVal.Str)?.value },

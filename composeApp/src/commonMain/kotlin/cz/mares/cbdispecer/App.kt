@@ -72,7 +72,10 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     val activeBaseUrl = if (activeSlot == 2 && serverUrl2.isNotBlank()) normalizeServerUrl(serverUrl2) else normalizeServerUrl(serverUrl1)
 
     var savedWolMac by remember {
-        mutableStateOf(if (isPreview) "A8:5E:45:C1:88:22" else normalizeMacAddress(platformLoadPref("wol_mac", "")))
+        mutableStateOf(if (isPreview) "" else normalizeMacAddress(platformLoadPref("wol_mac", "")))
+    }
+    var savedWolArmed by remember {
+        mutableStateOf(if (isPreview) false else (platformLoadPref("wol_armed", "0") == "1"))
     }
     var savedWolLanIp by remember {
         mutableStateOf(if (isPreview) "192.168.100.27" else platformLoadPref("wol_lan_ip", ""))
@@ -114,15 +117,19 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
             status = parsed
             if (wasWaking) {
                 wakeCountdownSec = 0
-                actionFeedback = "✅ Notebook je vzhůru a připojen!"
+                actionFeedback = "✅ Notebook je připojen!"
             } else if (wakeCountdownSec > 0) {
                 wakeCountdownSec = 0
             }
 
-            if (parsed.wol.mac.isNotBlank() && parsed.wol.mac != savedWolMac) {
-                savedWolMac = parsed.wol.mac
-                macDraft = parsed.wol.mac
-                platformSavePref("wol_mac", parsed.wol.mac)
+            if (parsed.wol.mac.isNotBlank() && parsed.wol.wakeArmed) {
+                if (parsed.wol.mac != savedWolMac || !savedWolArmed) {
+                    savedWolMac = parsed.wol.mac
+                    savedWolArmed = true
+                    macDraft = parsed.wol.mac
+                    platformSavePref("wol_mac", parsed.wol.mac)
+                    platformSavePref("wol_armed", "1")
+                }
             }
             if (parsed.wol.ip.isNotBlank() && parsed.wol.ip != savedWolLanIp) {
                 savedWolLanIp = parsed.wol.ip
@@ -149,9 +156,9 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                 !platformHasLocalNetworkPermission() ->
                     "Chybí povolení Místní síť v Androidu • klepni níže na Povolit přístup k místní síti"
                 wakeCountdownSec > 0 ->
-                    "⚡ Magic Packet odeslán • čekám na probuzení notebooku a Wi-Fi (${wakeCountdownSec} s)..."
+                    "⚡ Magic Packet odeslán • čekám na spojení s notebookem (${wakeCountdownSec} s)..."
                 else ->
-                    "Notebook nedostupný (${compactServerHost(activeBaseUrl)}) • pokud spí, probuď ho tlačítkem níže (${err.message ?: "offline"})"
+                    "PC server nedostupný (${compactServerHost(activeBaseUrl)}) • zkontroluj Wi-Fi / VPN a běžící PmCbDispecer (${err.message ?: "offline"})"
             }
             status = status.copy(online = false, engineNote = permHint)
         }
@@ -170,14 +177,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     fun triggerWakeOnLan() {
         if (isPreview || wolBusy) return
         val effMac = normalizeMacAddress(savedWolMac)
-        if (effMac.isEmpty()) {
-            urlDraft1 = serverUrl1
-            urlDraft2 = serverUrl2
-            macDraft = savedWolMac
-            showServerCfg = true
-            actionFeedback = "Zadej MAC adresu Wi-Fi karty notebooku (nebo zapni PC pro automatické spárování)."
-            return
-        }
+        if (effMac.isEmpty()) return
         val sender = wolSender ?: return
         val targets = collectWolTargetHosts(
             primaryUrl = activeBaseUrl,
@@ -190,7 +190,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
             sender.sendWakePacket(macAddress = effMac, targetHosts = targets, port = savedWolPort)
                 .onSuccess { res ->
                     wakeCountdownSec = 45
-                    actionFeedback = "⚡ ${res.summary} • čekám na náběh Wi-Fi..."
+                    actionFeedback = "⚡ ${res.summary} • čekám na spojení..."
                 }
                 .onFailure { err ->
                     actionFeedback = "Chyba WoL: ${err.message ?: "paket se nepodařilo odeslat"}"
@@ -245,7 +245,6 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         status = status,
                         activeSpec = activeSpec,
                         activeBaseUrl = activeBaseUrl,
-                        savedWolMac = savedWolMac,
                         themeMode = themeMode,
                         onSelectTheme = { next ->
                             themeMode = next
@@ -274,12 +273,13 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             val trimmedMac = macDraft.trim()
                             val cleanMac = normalizeMacAddress(trimmedMac)
                             if (trimmedMac.isNotEmpty() && cleanMac.isEmpty()) {
-                                actionFeedback = "Neplatná MAC adresa • zadej 12 hex znaků (např. A8:5E:45:C1:88:22)"
+                                actionFeedback = "Neplatná MAC adresa • zadej 12 hex znaků (nebo nech pole prázdné)"
                                 return@HeaderAndServerCard
                             }
                             serverUrl1 = normalizeServerUrl(urlDraft1)
                             serverUrl2 = if (urlDraft2.isBlank()) "" else normalizeServerUrl(urlDraft2)
                             savedWolMac = cleanMac
+                            savedWolArmed = cleanMac.isNotEmpty()
                             macDraft = cleanMac
                             if (activeSlot == 2 && serverUrl2.isBlank()) activeSlot = 1
                             if (!isPreview) {
@@ -287,6 +287,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                                 platformSavePref("server_url_2", serverUrl2)
                                 platformSavePref("active_slot", activeSlot.toString())
                                 platformSavePref("wol_mac", savedWolMac)
+                                platformSavePref("wol_armed", if (savedWolArmed) "1" else "0")
                             }
                             showServerCfg = false
                             worldSyncedFromServer = false
@@ -301,17 +302,11 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         telemetryMatchesWorld = telemetryMatchesWorld,
                         isPreview = isPreview,
                         hasLocalNetPerm = hasLocalNetPerm,
-                        savedWolMac = savedWolMac,
+                        showWolWake = savedWolArmed && savedWolMac.isNotBlank(),
                         wakeCountdownSec = wakeCountdownSec,
                         wolBusy = wolBusy,
                         actionFeedback = actionFeedback,
                         onTriggerWol = ::triggerWakeOnLan,
-                        onOpenServerCfgForMac = {
-                            urlDraft1 = serverUrl1
-                            urlDraft2 = serverUrl2
-                            macDraft = savedWolMac
-                            showServerCfg = true
-                        },
                         onRequestPerm = { platformRequestLocalNetworkPermission() },
                         onRetryNow = { scope.launch { fetchNow() } },
                         onOpenAppSettings = { platformOpenAppSettings() }
@@ -391,31 +386,33 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                     if (status.online) {
                         PcPowerSectionCard(
                             status = status,
-                            savedMac = savedWolMac,
+                            activeWorldTitle = activeSpec.title,
                             onDisplayOff = {
                                 sendAction("{\"action\":\"display_off\"}", "🌙 Displej notebooku zhasnut (Wi-Fi i server běží dál)")
                             },
                             onDisplayOn = {
                                 sendAction("{\"action\":\"display_on\"}", "☀️ Displej notebooku rozsvícen")
                             },
-                            onSleepPc = {
-                                if (isPreview) return@PcPowerSectionCard
-                                scope.launch {
-                                    actionFeedback = "💤 Uspávám notebook do režimu spánku (S3)..."
-                                    platformHttpPostJson("$activeBaseUrl/api/action", "{\"action\":\"sleep_pc\"}")
-                                        .onSuccess {
-                                            delay(900L)
-                                            status = status.copy(
-                                                online = false,
-                                                autoToggle = false,
-                                                engineNote = "💤 Notebook uspán do S3 spánku • probuď ho tlačítkem ⚡ Probudit notebook (WoL)"
-                                            )
-                                            actionFeedback = "💤 Notebook přešel do spánku (S3)."
-                                        }
-                                        .onFailure { err ->
-                                            actionFeedback = "Chyba uspání PC: ${err.message ?: "nedostupný"}"
-                                        }
+                            onSelectWatchdogInterval = { mins ->
+                                status = status.copy(
+                                    watchdog = status.watchdog.copy(
+                                        intervalMin = mins,
+                                        remainingSec = if (mins > 0) mins * 60 else 0
+                                    )
+                                )
+                                val msg = if (mins <= 0) {
+                                    "♻️ Automatický restart Chrome vypnut"
+                                } else {
+                                    "♻️ Auto-restart Chrome nastaven na každých $mins min (při F9 a klidu)"
                                 }
+                                sendAction("{\"action\":\"set_watchdog_interval\",\"intervalMin\":$mins}", msg)
+                            },
+                            onRestartBrowserNow = {
+                                status = status.copy(watchdog = status.watchdog.copy(restarting = true))
+                                sendAction(
+                                    "{\"action\":\"restart_browser_now\",\"world\":\"${activeSpec.letter}\"}",
+                                    "🔄 Restartuji okno Chrome (${activeSpec.title}) a vracím se do CB..."
+                                )
                             }
                         )
                     }
@@ -448,7 +445,6 @@ private fun HeaderAndServerCard(
     status: DispecerStatus,
     activeSpec: FoeWorldSpec,
     activeBaseUrl: String,
-    savedWolMac: String,
     themeMode: String,
     onSelectTheme: (String) -> Unit,
     showServerCfg: Boolean,
@@ -482,9 +478,11 @@ private fun HeaderAndServerCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val hostLabel = compactServerHost(activeBaseUrl)
-                val wolTag = if (savedWolMac.isNotBlank()) " • ⚡ WoL" else ""
+                val wdTag = if (status.online && status.watchdog.supported && status.watchdog.intervalMin > 0) {
+                    " • ♻️ ${status.watchdog.intervalMin}m"
+                } else ""
                 Text(
-                    text = if (status.online) "Online • $hostLabel$wolTag" else "Offline • $hostLabel$wolTag",
+                    text = if (status.online) "Online • $hostLabel$wdTag" else "Offline • $hostLabel",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -497,7 +495,7 @@ private fun HeaderAndServerCard(
 
         EqualHeightRow {
             SecondaryTileButton(
-                label = if (showServerCfg) "🔼 Skrýt IP / WoL" else "⚙️ Nastavení IP / VPN / WoL",
+                label = if (showServerCfg) "🔼 Skrýt nastavení IP" else "⚙️ Nastavení IP / VPN",
                 highlighted = showServerCfg,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 onClick = onToggleCfg
@@ -533,8 +531,8 @@ private fun HeaderAndServerCard(
             OutlinedTextField(
                 value = macDraft,
                 onValueChange = onMacDraftChange,
-                label = { Text("MAC adresa Wi-Fi / LAN pro Wake-on-LAN") },
-                placeholder = { Text("Načte se automaticky z PC (např. A8:5E:45:C1:88:22)") },
+                label = { Text("Volitelná LAN MAC pro Wake-on-LAN") },
+                placeholder = { Text("Nech prázdné při běhu na Wi-Fi bez spánku") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -564,12 +562,11 @@ private fun StatusSummaryCard(
     telemetryMatchesWorld: Boolean,
     isPreview: Boolean,
     hasLocalNetPerm: Boolean,
-    savedWolMac: String,
+    showWolWake: Boolean,
     wakeCountdownSec: Int,
     wolBusy: Boolean,
     actionFeedback: String,
     onTriggerWol: () -> Unit,
-    onOpenServerCfgForMac: () -> Unit,
     onRequestPerm: () -> Unit,
     onRetryNow: () -> Unit,
     onOpenAppSettings: () -> Unit
@@ -602,7 +599,7 @@ private fun StatusSummaryCard(
             "Na PC teď běží ${findWorldSpec(status.telemetryWorld).title} • přepni nebo otevři vybraný svět výše"
         } else {
             val winInfo = when {
-                !status.online -> if (savedWolMac.isNotBlank()) "WoL MAC: $savedWolMac" else "PC server nedostupný"
+                !status.online -> "PC server nedostupný"
                 !status.foeWindowFound -> "Okno FoE neběží"
                 status.foeForeground -> "Okno FoE v popředí"
                 else -> "Okno FoE na pozadí"
@@ -621,11 +618,11 @@ private fun StatusSummaryCard(
                 onClick = onRequestPerm
             )
         } else if (!status.online && !isPreview) {
-            if (savedWolMac.isNotBlank()) {
+            if (showWolWake) {
                 val wolLabel = when {
                     wolBusy -> "⚡ Odesílám Magic Packet..."
-                    wakeCountdownSec > 0 -> "⚡ Probouzím notebook (${wakeCountdownSec} s) • Poslat znovu"
-                    else -> "⚡ Probudit notebook ze spánku (WoL)"
+                    wakeCountdownSec > 0 -> "⚡ Probouzím přes LAN (${wakeCountdownSec} s) • Poslat znovu"
+                    else -> "⚡ Probudit PC přes LAN (WoL)"
                 }
                 ActionTileButton(
                     label = wolLabel,
@@ -633,13 +630,6 @@ private fun StatusSummaryCard(
                     contentColor = Color.White,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onTriggerWol
-                )
-            } else {
-                SecondaryTileButton(
-                    label = "⚡ Nastavit MAC pro probuzení PC (nebo zapni PC pro auto-spárování)",
-                    highlighted = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onOpenServerCfgForMac
                 )
             }
 
