@@ -1,94 +1,288 @@
 package cz.mares.cbdispecer
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Proxy
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private var appCtx: Context? = null
 private const val PREFS_NAME = "pm_cb_dispecer_prefs"
+private const val LOCAL_NET_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val PREF_ASKED_LOCAL_NET = "asked_local_net_perm"
+
+private var appCtx: Context? = null
+private var currentActivity: Activity? = null
+private var permissionLauncherFn: ((String) -> Unit)? = null
+private var manualRequestPendingSettingsFallback = false
+private val permissionRevisionState = mutableIntStateOf(0)
 
 fun initAndroidPlatform(context: Context) {
     appCtx = context.applicationContext
 }
 
+fun attachAndroidLocalNetworkRequester(activity: Activity, launcher: (String) -> Unit) {
+    currentActivity = activity
+    permissionLauncherFn = launcher
+}
+
+fun detachAndroidLocalNetworkRequester(activity: Activity) {
+    if (currentActivity === activity) {
+        currentActivity = null
+        permissionLauncherFn = null
+    }
+}
+
+fun refreshAndroidLocalNetworkPermissionState() {
+    permissionRevisionState.intValue++
+}
+
+private fun isLocalNetworkRuntimePermissionOnDevice(ctx: Context): Boolean {
+    return runCatching {
+        val info = ctx.packageManager.getPermissionInfo(LOCAL_NET_PERMISSION, 0)
+        @Suppress("DEPRECATION")
+        val base = info.protectionLevel and PermissionInfo.PROTECTION_MASK_BASE
+        base == PermissionInfo.PROTECTION_DANGEROUS
+    }.getOrDefault(false)
+}
+
+fun requestAndroidLocalNetworkOnStartupIfNeeded() {
+    val ctx = appCtx ?: return
+    if (!isLocalNetworkRuntimePermissionOnDevice(ctx)) return
+    if (ctx.checkSelfPermission(LOCAL_NET_PERMISSION) == PackageManager.PERMISSION_GRANTED) return
+    manualRequestPendingSettingsFallback = false
+    platformSavePref(PREF_ASKED_LOCAL_NET, "1")
+    permissionLauncherFn?.invoke(LOCAL_NET_PERMISSION)
+}
+
+fun onAndroidLocalNetworkPermissionResult(activity: Activity, granted: Boolean) {
+    permissionRevisionState.intValue++
+    if (!granted && manualRequestPendingSettingsFallback) {
+        manualRequestPendingSettingsFallback = false
+        val canAskAgain = activity.shouldShowRequestPermissionRationale(LOCAL_NET_PERMISSION)
+        if (!canAskAgain) {
+            platformOpenAppSettings()
+        }
+    } else {
+        manualRequestPendingSettingsFallback = false
+    }
+}
+
+actual fun platformHasLocalNetworkPermission(): Boolean {
+    val ctx = appCtx ?: return true
+    if (!isLocalNetworkRuntimePermissionOnDevice(ctx)) return true
+    return ctx.checkSelfPermission(LOCAL_NET_PERMISSION) == PackageManager.PERMISSION_GRANTED
+}
+
+actual fun platformRequestLocalNetworkPermission() {
+    val ctx = appCtx ?: return
+    if (!isLocalNetworkRuntimePermissionOnDevice(ctx)) {
+        platformOpenAppSettings()
+        return
+    }
+    if (ctx.checkSelfPermission(LOCAL_NET_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+        permissionRevisionState.intValue++
+        return
+    }
+    val act = currentActivity
+    val launcher = permissionLauncherFn
+    if (act != null && launcher != null) {
+        manualRequestPendingSettingsFallback = true
+        platformSavePref(PREF_ASKED_LOCAL_NET, "1")
+        launcher.invoke(LOCAL_NET_PERMISSION)
+    } else {
+        platformOpenAppSettings()
+    }
+}
+
+actual fun platformOpenAppSettings() {
+    val ctx = currentActivity ?: appCtx ?: return
+    runCatching {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", ctx.packageName, null)
+            if (ctx !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        ctx.startActivity(intent)
+    }
+}
+
+@Composable
+actual fun rememberPlatformPermissionRevision(): Int {
+    val rev by permissionRevisionState
+    return rev
+}
+
+private val IPV4_LITERAL_RE = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+private fun ipv4ToInt(addr: Inet4Address): Int {
+    val b = addr.address
+    return ((b[0].toInt() and 0xFF) shl 24) or
+        ((b[1].toInt() and 0xFF) shl 16) or
+        ((b[2].toInt() and 0xFF) shl 8) or
+        (b[3].toInt() and 0xFF)
+}
+
+private fun isIpInPrefix(target: Inet4Address, netAddr: Inet4Address, prefixLen: Int): Boolean {
+    if (prefixLen <= 0) return false
+    if (prefixLen >= 32) return ipv4ToInt(target) == ipv4ToInt(netAddr)
+    val mask = -1 shl (32 - prefixLen)
+    return (ipv4ToInt(target) and mask) == (ipv4ToInt(netAddr) and mask)
+}
+
+private fun selectBestNetworkForUrl(parsedUrl: URL): Network? {
+    val ctx = appCtx ?: return null
+    val host = parsedUrl.host ?: return null
+    if (!IPV4_LITERAL_RE.matches(host)) return null
+    val targetIpv4 = runCatching { InetAddress.getByName(host) as? Inet4Address }.getOrNull() ?: return null
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+
+    val active = runCatching { cm.activeNetwork }.getOrNull()
+    @Suppress("DEPRECATION")
+    val all = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
+    val networks = buildList {
+        if (active != null) add(active)
+        for (n in all) {
+            if (n != active) add(n)
+        }
+    }
+
+    var hasActiveVpn = false
+    var firstWifiOrEth: Network? = null
+
+    for (net in networks) {
+        val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            hasActiveVpn = true
+        }
+        val isLanTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        if (isLanTransport) {
+            if (firstWifiOrEth == null) firstWifiOrEth = net
+            val lp = runCatching { cm.getLinkProperties(net) }.getOrNull()
+            val sameSubnet = lp?.linkAddresses?.any { la ->
+                val la4 = la.address as? Inet4Address
+                la4 != null && isIpInPrefix(targetIpv4, la4, la.prefixLength)
+            } == true
+            if (sameSubnet) {
+                return net
+            }
+        }
+    }
+
+    if (hasActiveVpn) return null
+    if (targetIpv4.isSiteLocalAddress && firstWifiOrEth != null) return firstWifiOrEth
+    return null
+}
+
+private fun openHttpConnectionOn(parsedUrl: URL, boundNet: Network?): HttpURLConnection {
+    if (boundNet != null) {
+        val viaBound = runCatching { boundNet.openConnection(parsedUrl, Proxy.NO_PROXY) as HttpURLConnection }.getOrNull()
+        if (viaBound != null) return viaBound
+    }
+    return parsedUrl.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+}
+
+private fun <T> executeWithNetworkFallback(
+    urlStr: String,
+    timeoutMs: Int,
+    block: (HttpURLConnection) -> T
+): T {
+    val parsedUrl = URL(urlStr)
+    val preferredNet = selectBestNetworkForUrl(parsedUrl)
+    if (preferredNet != null) {
+        val firstTry = runCatching {
+            val conn = openHttpConnectionOn(parsedUrl, preferredNet)
+            conn.connectTimeout = (timeoutMs / 2).coerceAtLeast(1800)
+            conn.readTimeout = timeoutMs.coerceAtLeast(3000)
+            try {
+                block(conn)
+            } finally {
+                conn.disconnect()
+            }
+        }
+        if (firstTry.isSuccess) return firstTry.getOrThrow()
+    }
+
+    val conn = openHttpConnectionOn(parsedUrl, null)
+    conn.connectTimeout = timeoutMs.coerceAtLeast(3000)
+    conn.readTimeout = timeoutMs.coerceAtLeast(3500)
+    try {
+        return block(conn)
+    } finally {
+        conn.disconnect()
+    }
+}
+
 actual suspend fun platformHttpGetText(url: String, timeoutMs: Int): Result<String> =
     withContext(Dispatchers.IO) {
-        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
-            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = effTimeout
-                readTimeout = effTimeout
-                useCaches = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Cache-Control", "no-cache")
-                setRequestProperty("Connection", "close")
-            }
-            try {
+            executeWithNetworkFallback(url, timeoutMs) { conn ->
+                conn.requestMethod = "GET"
+                conn.useCaches = false
+                conn.setRequestProperty("Accept", "application/json")
+                conn.setRequestProperty("Cache-Control", "no-cache")
+                conn.setRequestProperty("Connection", "close")
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 body
-            } finally {
-                conn.disconnect()
             }
         }
     }
 
 actual suspend fun platformHttpGetBytes(url: String, timeoutMs: Int): Result<ByteArray> =
     withContext(Dispatchers.IO) {
-        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
-            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = effTimeout
-                readTimeout = effTimeout
-                useCaches = false
-                setRequestProperty("Cache-Control", "no-cache")
-                setRequestProperty("Connection", "close")
-            }
-            try {
+            executeWithNetworkFallback(url, timeoutMs) { conn ->
+                conn.requestMethod = "GET"
+                conn.useCaches = false
+                conn.setRequestProperty("Cache-Control", "no-cache")
+                conn.setRequestProperty("Connection", "close")
                 val code = conn.responseCode
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 conn.inputStream.use { it.readBytes() }
-            } finally {
-                conn.disconnect()
             }
         }
     }
 
 actual suspend fun platformHttpPostJson(url: String, jsonBody: String, timeoutMs: Int): Result<String> =
     withContext(Dispatchers.IO) {
-        val effTimeout = timeoutMs.coerceAtLeast(6000)
         runCatching {
             val payload = jsonBody.toByteArray(Charsets.UTF_8)
-            val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = effTimeout
-                readTimeout = effTimeout
-                doOutput = true
-                useCaches = false
-                setFixedLengthStreamingMode(payload.size)
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Connection", "close")
-            }
-            try {
+            executeWithNetworkFallback(url, timeoutMs) { conn ->
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.useCaches = false
+                conn.setFixedLengthStreamingMode(payload.size)
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("Accept", "application/json")
+                conn.setRequestProperty("Connection", "close")
                 conn.outputStream.use { it.write(payload) }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val resp = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
                 resp
-            } finally {
-                conn.disconnect()
             }
         }
     }

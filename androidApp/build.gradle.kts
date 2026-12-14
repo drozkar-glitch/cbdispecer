@@ -24,7 +24,7 @@ android {
     defaultConfig {
         applicationId = "cz.mares.cbdispecer"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 37
         versionCode = ciBuildNumber
         versionName = "$ciAppVersion.$ciBuildNumber"
     }

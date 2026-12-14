@@ -2,6 +2,7 @@
 
 package cz.mares.cbdispecer
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlin.coroutines.resume
@@ -117,3 +118,12 @@ actual fun platformDecodeImage(bytes: ByteArray): ImageBitmap? {
 }
 
 actual fun platformCurrentEpochMs(): Long = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
+
+actual fun platformHasLocalNetworkPermission(): Boolean = true
+
+actual fun platformRequestLocalNetworkPermission() {}
+
+actual fun platformOpenAppSettings() {}
+
+@Composable
+actual fun rememberPlatformPermissionRevision(): Int = 0
