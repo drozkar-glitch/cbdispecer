@@ -58,6 +58,17 @@ data class BrowserWatchdogInfo(
     val note: String = ""
 )
 
+data class KiRuntimeInfo(
+    val supported: Boolean = false,
+    val active: Boolean = false,
+    val inKiMap: Boolean = false,
+    val state: String = "NONE",
+    val sessionFights: Int = 0,
+    val kiEntryX: Int = 1486,
+    val kiEntryY: Int = 379,
+    val note: String = ""
+)
+
 data class WorldRuntimeInfo(
     val letter: String,
     val online: Boolean = false,
@@ -108,6 +119,7 @@ data class DispecerStatus(
     val cbEntryY: Int = 342,
     val wol: WolServerInfo = WolServerInfo(),
     val watchdog: BrowserWatchdogInfo = BrowserWatchdogInfo(),
+    val ki: KiRuntimeInfo = KiRuntimeInfo(),
     val targets: List<SectorTargetItem> = emptyList(),
     val worlds: kotlin.collections.Map<String, WorldRuntimeInfo> = emptyMap(),
     val logs: List<String> = emptyList(),
@@ -160,6 +172,15 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
         lastRestartTxt = "21:15",
         idleSec = 140
     ),
+    ki = KiRuntimeInfo(
+        supported = true,
+        active = false,
+        inKiMap = false,
+        sessionFights = 18,
+        kiEntryX = 1486,
+        kiEntryY = 379,
+        note = "Připraveno — otevři bojový uzel v KI a zapni F6"
+    ),
     targets = listOf(
         SectorTargetItem("E3A", 20, "🔒 15:13", true),
         SectorTargetItem("F5C", 20, "119 / 120", true)
@@ -170,7 +191,7 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
         "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, attrition = 84, statusText = "CB aktivní")
     ),
     logs = listOf(
-        "[09:30:02] Server i klavesove zkratky aktivni (F9 / F8 / F7 / Ctrl+Esc)",
+        "[09:30:02] Server i klavesove zkratky aktivni (F9 / F6 / F8 / F7 / Ctrl+Esc)",
         "[09:31:18] Vstup do Cechovnich bitev uspesny • Svět H aktivni"
     )
 )
@@ -290,6 +311,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val cfg = root.obj("config")
     val wolObj = root.obj("wol")
     val wdObj = root.obj("watchdog")
+    val kiObj = root.obj("ki")
     val cmd = root.str("cmd", "IDLE")
     val targets = tel?.arr("targets")?.mapNotNull { item ->
         val o = item as? JsonVal.Obj ?: return@mapNotNull null
@@ -336,6 +358,25 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
             supported = false,
             intervalMin = cfg?.int("watchdog_interval_min", 0) ?: 0,
             remainingSec = 0
+        )
+    }
+
+    val kiInfo = if (kiObj != null) {
+        KiRuntimeInfo(
+            supported = kiObj.bool("supported", true),
+            active = kiObj.bool("active", false),
+            inKiMap = kiObj.bool("inKiMap", false),
+            state = kiObj.str("state", "NONE"),
+            sessionFights = kiObj.int("sessionFights", 0),
+            kiEntryX = kiObj.int("kiEntryX", defEntryX + 133),
+            kiEntryY = kiObj.int("kiEntryY", defEntryY + 37),
+            note = kiObj.str("note", "")
+        )
+    } else {
+        KiRuntimeInfo(
+            supported = false,
+            kiEntryX = defEntryX + 133,
+            kiEntryY = defEntryY + 37
         )
     }
 
@@ -418,6 +459,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         cbEntryY = effEntryY,
         wol = wolInfo,
         watchdog = watchdogInfo,
+        ki = kiInfo,
         targets = targets,
         worlds = worldsMap,
         logs = root.arr("logs").mapNotNull { (it as? JsonVal.Str)?.value },

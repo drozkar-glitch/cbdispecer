@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,6 +101,8 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     var status by remember { mutableStateOf(if (isPreview) buildSamplePreviewStatus() else DispecerStatus()) }
     var actionFeedback by remember { mutableStateOf("") }
     var showPreviewImg by remember { mutableStateOf(false) }
+    var remoteClickArmed by remember { mutableStateOf(false) }
+    var lastClickInfo by remember { mutableStateOf("") }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var showLogs by remember { mutableStateOf(false) }
 
@@ -108,6 +111,14 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     var marInput by remember { mutableStateOf("0") }
     var limitsSyncedWorld by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    suspend fun refreshPreviewOnce() {
+        if (isPreview) return
+        val ts = platformCurrentEpochMs()
+        platformHttpGetBytes("$activeBaseUrl/api/screenshot.jpg?t=$ts").onSuccess { bytes ->
+            platformDecodeImage(bytes)?.let { previewBitmap = it }
+        }
+    }
 
     suspend fun fetchNow() {
         if (isPreview) return
@@ -214,11 +225,8 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
         }
         LaunchedEffect(activeBaseUrl, showPreviewImg, permRevision) {
             while (showPreviewImg) {
-                val ts = platformCurrentEpochMs()
-                platformHttpGetBytes("$activeBaseUrl/api/screenshot.jpg?t=$ts").onSuccess { bytes ->
-                    platformDecodeImage(bytes)?.let { previewBitmap = it }
-                }
-                delay(1600L)
+                refreshPreviewOnce()
+                delay(1500L)
             }
         }
     }
@@ -354,6 +362,24 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         onSendAction = ::sendAction
                     )
 
+                    KiControlsSectionCard(
+                        status = status,
+                        activeSpec = activeSpec,
+                        onToggleKi = {
+                            val nextKi = !status.ki.active
+                            sendAction(
+                                "{\"action\":\"toggle_ki\",\"world\":\"${activeSpec.letter}\"}",
+                                if (nextKi) "⚡ Zapínám KI Automat (${activeSpec.title})..." else "⏸ Pozastavuji KI Automat..."
+                            )
+                        },
+                        onEnterKi = {
+                            sendAction(
+                                "{\"action\":\"enter_ki\",\"world\":\"${activeSpec.letter}\"}",
+                                "🌀 Srovnávám město na RT a otevírám portál KI (${status.ki.kiEntryX}, ${status.ki.kiEntryY})..."
+                            )
+                        }
+                    )
+
                     TargetsSectionCard(targets = visibleTargets)
 
                     LimitsSectionCard(
@@ -417,10 +443,48 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         )
                     }
 
-                    PreviewAndLogsCard(
+                    InteractivePreviewAndLogsCard(
                         showPreviewImg = showPreviewImg,
-                        onTogglePreview = { showPreviewImg = !showPreviewImg },
+                        onTogglePreview = {
+                            showPreviewImg = !showPreviewImg
+                            if (!showPreviewImg) {
+                                remoteClickArmed = false
+                                lastClickInfo = ""
+                            }
+                        },
                         previewBitmap = previewBitmap,
+                        remoteClickArmed = remoteClickArmed,
+                        onToggleRemoteClick = {
+                            remoteClickArmed = !remoteClickArmed
+                            if (!remoteClickArmed) lastClickInfo = ""
+                        },
+                        lastClickInfo = lastClickInfo,
+                        onRemoteClick = { nx, ny ->
+                            val nxStr = formatNormCoord(nx)
+                            val nyStr = formatNormCoord(ny)
+                            val approxX = (nx * 1920f).roundToInt().coerceIn(0, 1919)
+                            val approxY = (ny * 1080f).roundToInt().coerceIn(0, 1079)
+                            lastClickInfo = "👆 Odesílám klik na PC (~$approxX, $approxY)..."
+                            if (!isPreview) {
+                                scope.launch {
+                                    platformHttpPostJson(
+                                        "$activeBaseUrl/api/action",
+                                        "{\"action\":\"remote_click\",\"world\":\"${activeSpec.letter}\",\"nx\":$nxStr,\"ny\":$nyStr}"
+                                    ).onSuccess {
+                                        fetchNow()
+                                        val fromLog = status.logs.lastOrNull { it.contains("Dálkový klik") }
+                                            ?.substringAfter("]")?.trim().orEmpty()
+                                        lastClickInfo = fromLog.ifBlank { "👆 Klik odeslán na PC (~$approxX, $approxY)" }
+                                        delay(280L)
+                                        if (showPreviewImg) refreshPreviewOnce()
+                                        delay(550L)
+                                        if (showPreviewImg) refreshPreviewOnce()
+                                    }.onFailure { err ->
+                                        lastClickInfo = "Chyba kliku: ${err.message ?: "server nedostupný"}"
+                                    }
+                                }
+                            }
+                        },
                         showLogs = showLogs,
                         onToggleLogs = { showLogs = !showLogs },
                         logs = status.logs
@@ -466,12 +530,12 @@ private fun HeaderAndServerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val dotCol = if (!status.online) ErrRed else if (status.autoToggle) OkGreenBright else WarnAmber
+            val dotCol = if (!status.online) ErrRed else if (status.autoToggle || status.ki.active) OkGreenBright else WarnAmber
             Box(Modifier.size(11.dp).clip(CircleShape).background(dotCol))
             Shield3DLogo(Modifier.size(32.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "CB Dispečer • ${activeSpec.title}",
+                    text = "CB & KI Dispečer • ${activeSpec.title}",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -575,6 +639,11 @@ private fun StatusSummaryCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val f9Col = if (status.autoToggle) OkGreenBright else WarnAmber
             StatusPill(if (status.autoToggle) "🟢 F9: ZAPNUTO" else "⏸ F9: VYPNUTO", f9Col, f9Col)
+            if (status.ki.active || status.ki.inKiMap || status.ki.sessionFights > 0) {
+                val kiCol = if (status.ki.active) OkGreenBright else AccentCyanLight
+                val kiTxt = if (status.ki.active) "🟢 KI: BĚŽÍ (${status.ki.sessionFights})" else "🌀 KI: ${status.ki.sessionFights}"
+                StatusPill(kiTxt, kiCol, kiCol)
+            }
             val attStr = if (telemetryMatchesWorld) (status.attrition?.toString() ?: "?") else "?"
             val limStr = if (status.ignoreLimits) "∞" else status.maxAttrition.toString()
             val attCol = if (telemetryMatchesWorld && !status.ignoreLimits && (status.attrition ?: 0) >= status.maxAttrition) ErrRed else OkGreenBright
@@ -585,17 +654,18 @@ private fun StatusSummaryCard(
             }
             val fightsVal = if (telemetryMatchesWorld) status.sessionFights else 0
             val campsPart = if (telemetryMatchesWorld && status.sessionCampsBuilt > 0) " • 🏰 ${status.sessionCampsBuilt}" else ""
-            StatusPill("Bojů: $fightsVal$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
+            StatusPill("CB bojů: $fightsVal$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
         }
 
         val headline = when {
             !status.online -> status.engineNote
+            status.ki.active -> status.ki.note.ifBlank { "⚡ KI Automat běží (Artilerie + 10/10 zdraví)" }
             !telemetryMatchesWorld -> "${activeSpec.title} (${activeSpec.czCode}) zatím neposílá data • otevři ho v novém okně"
             else -> status.statusText.ifBlank { status.engineNote.ifBlank { status.cmd } }
         }
         Text(headline, fontSize = 15.sp, fontWeight = FontWeight.Bold)
 
-        val subLine = if (!telemetryMatchesWorld && status.online) {
+        val subLine = if (!telemetryMatchesWorld && status.online && !status.ki.active) {
             "Na PC teď běží ${findWorldSpec(status.telemetryWorld).title} • přepni nebo otevři vybraný svět výše"
         } else {
             val winInfo = when {
@@ -604,7 +674,11 @@ private fun StatusSummaryCard(
                 status.foeForeground -> "Okno FoE v popředí"
                 else -> "Okno FoE na pozadí"
             }
-            val mapState = if (status.inCbMap) "Mapa CB aktivní" else "Mimo CB (město)"
+            val mapState = when {
+                status.ki.inKiMap -> "Mapa KI aktivní"
+                status.inCbMap -> "Mapa CB aktivní"
+                else -> "Mimo CB/KI (město)"
+            }
             "${activeSpec.title} • $winInfo • $mapState • ${status.cmd}"
         }
         Text(subLine, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
