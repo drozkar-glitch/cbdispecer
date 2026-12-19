@@ -100,17 +100,28 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
 
     var status by remember { mutableStateOf(if (isPreview) buildSamplePreviewStatus() else DispecerStatus()) }
     var actionFeedback by remember { mutableStateOf("") }
+    var actionFeedbackAtMs by remember { mutableStateOf(0L) }
+    var sawWatchdogRestarting by remember { mutableStateOf(false) }
     var showPreviewImg by remember { mutableStateOf(false) }
     var remoteClickArmed by remember { mutableStateOf(false) }
     var lastClickInfo by remember { mutableStateOf("") }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var showLogs by remember { mutableStateOf(false) }
 
+    var cbtWorld by remember { mutableStateOf("H") }
+    var cbtTrialInput by remember { mutableStateOf("50") }
+    var cbtSyncedOnce by remember { mutableStateOf(isPreview) }
+
     var penInput by remember { mutableStateOf("20") }
     var attInput by remember { mutableStateOf("110") }
     var marInput by remember { mutableStateOf("0") }
     var limitsSyncedWorld by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+
+    fun setFeedback(msg: String) {
+        actionFeedback = msg
+        actionFeedbackAtMs = if (msg.isBlank() || isPreview) 0L else platformCurrentEpochMs()
+    }
 
     suspend fun refreshPreviewOnce() {
         if (isPreview) return
@@ -126,11 +137,35 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
             val parsed = parseDispecerStatusJson(raw)
             val wasWaking = wakeCountdownSec > 0 && !status.online
             status = parsed
+            val nowMs = platformCurrentEpochMs()
+            if (parsed.watchdog.restarting) {
+                sawWatchdogRestarting = true
+            }
             if (wasWaking) {
                 wakeCountdownSec = 0
-                actionFeedback = "✅ Notebook je připojen!"
-            } else if (wakeCountdownSec > 0) {
-                wakeCountdownSec = 0
+                setFeedback("✅ Notebook je připojen!")
+            } else {
+                if (wakeCountdownSec > 0) wakeCountdownSec = 0
+                val ageMs = if (actionFeedbackAtMs > 0L) (nowMs - actionFeedbackAtMs) else 0L
+                val doneRestart = actionFeedback.contains("Restartuji okno Chrome") &&
+                    !parsed.watchdog.restarting &&
+                    (sawWatchdogRestarting || ageMs >= 3500L)
+                val doneEnterCb = actionFeedback.contains("Otevírám Cechovní bitvy") && parsed.inCbMap && ageMs >= 1200L
+                val doneEnterKi = actionFeedback.contains("otevírám portál KI") && parsed.ki.inKiMap && ageMs >= 1200L
+                val expiredInfo = actionFeedback.isNotBlank() &&
+                    !parsed.watchdog.restarting &&
+                    !wolBusy &&
+                    wakeCountdownSec == 0 &&
+                    ageMs >= 7500L
+                if (doneRestart || doneEnterCb || doneEnterKi || expiredInfo) {
+                    sawWatchdogRestarting = false
+                    setFeedback("")
+                }
+            }
+            if (parsed.cbTrial.supported && (!cbtSyncedOnce || parsed.cbTrial.armed)) {
+                cbtWorld = findWorldSpec(parsed.cbTrial.targetWorld).letter
+                cbtTrialInput = parsed.cbTrial.trial.toString()
+                cbtSyncedOnce = true
             }
 
             if (parsed.wol.mac.isNotBlank() && parsed.wol.wakeArmed) {
@@ -177,11 +212,11 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
 
     fun sendAction(jsonPayload: String, feedbackMsg: String = "") {
         if (isPreview) return
-        if (feedbackMsg.isNotEmpty()) actionFeedback = feedbackMsg
+        if (feedbackMsg.isNotEmpty()) setFeedback(feedbackMsg)
         scope.launch {
             platformHttpPostJson("$activeBaseUrl/api/action", jsonPayload)
                 .onSuccess { fetchNow() }
-                .onFailure { err -> actionFeedback = "Chyba spojení se serverem: ${err.message ?: "nedostupný"}" }
+                .onFailure { err -> setFeedback("Chyba spojení se serverem: ${err.message ?: "nedostupný"}") }
         }
     }
 
@@ -196,15 +231,15 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
             rememberedLanIp = savedWolLanIp
         )
         wolBusy = true
-        actionFeedback = "⚡ Odesílám Wake-on-LAN Magic Packet ($effMac)..."
+        setFeedback("⚡ Odesílám Wake-on-LAN Magic Packet ($effMac)...")
         scope.launch {
             sender.sendWakePacket(macAddress = effMac, targetHosts = targets, port = savedWolPort)
                 .onSuccess { res ->
                     wakeCountdownSec = 45
-                    actionFeedback = "⚡ ${res.summary} • čekám na spojení..."
+                    setFeedback("⚡ ${res.summary} • čekám na spojení...")
                 }
                 .onFailure { err ->
-                    actionFeedback = "Chyba WoL: ${err.message ?: "paket se nepodařilo odeslat"}"
+                    setFeedback("Chyba WoL: ${err.message ?: "paket se nepodařilo odeslat"}")
                 }
             wolBusy = false
         }
@@ -281,7 +316,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             val trimmedMac = macDraft.trim()
                             val cleanMac = normalizeMacAddress(trimmedMac)
                             if (trimmedMac.isNotEmpty() && cleanMac.isEmpty()) {
-                                actionFeedback = "Neplatná MAC adresa • zadej 12 hex znaků (nebo nech pole prázdné)"
+                                setFeedback("Neplatná MAC adresa • zadej 12 hex znaků (nebo nech pole prázdné)")
                                 return@HeaderAndServerCard
                             }
                             serverUrl1 = normalizeServerUrl(urlDraft1)
@@ -299,6 +334,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             }
                             showServerCfg = false
                             worldSyncedFromServer = false
+                            cbtSyncedOnce = false
                             limitsSyncedWorld = ""
                             scope.launch { fetchNow() }
                         }
@@ -330,12 +366,14 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             worldSyncedFromServer = true
                             limitsSyncedWorld = ""
                             if (!isPreview) platformSavePref("selected_world", spec.letter)
+                            val autoRunning = status.autoToggle || status.watchedWorlds.isNotEmpty()
+                            val focusWin = !autoRunning
                             val msg = if (status.worlds[spec.letter]?.online == true) {
-                                "Přepnuto na ${spec.title} (${spec.czCode})"
+                                if (autoRunning) "Zobrazen ${spec.title} (F9 běží dál bez přerušení)" else "Přepnuto na ${spec.title} (${spec.czCode})"
                             } else {
                                 "Vybrán ${spec.title} (${spec.czCode}) • klepni níže pro otevření v novém okně"
                             }
-                            sendAction("{\"action\":\"select_world\",\"world\":\"${spec.letter}\",\"focusWindow\":true}", msg)
+                            sendAction("{\"action\":\"select_world\",\"world\":\"${spec.letter}\",\"focusWindow\":$focusWin}", msg)
                         },
                         onFocusWorldWindow = { spec ->
                             sendAction(
@@ -360,6 +398,41 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         activeSpec = activeSpec,
                         telemetryMatchesWorld = telemetryMatchesWorld,
                         onSendAction = ::sendAction
+                    )
+
+                    CbTrialSectionCard(
+                        status = status,
+                        selectedTrialWorld = cbtWorld,
+                        trialInput = cbtTrialInput,
+                        onSelectTrialWorld = { w ->
+                            val cleanW = findWorldSpec(w).letter
+                            cbtWorld = cleanW
+                            status.cbTrial.trialsByWorld[cleanW]?.let { savedTr ->
+                                cbtTrialInput = savedTr.toString()
+                            }
+                        },
+                        onTrialInputChange = { next -> cbtTrialInput = next },
+                        onSaveTrial = { w, tr ->
+                            sendAction(
+                                "{\"action\":\"save_cb_trial\",\"world\":\"$w\",\"trial\":$tr}",
+                                "💾 Uložena Zkouška $tr pro Svět $w"
+                            )
+                        },
+                        onArmTrial = { w, tr ->
+                            selectedWorld = w
+                            worldSyncedFromServer = true
+                            if (!isPreview) platformSavePref("selected_world", w)
+                            sendAction(
+                                "{\"action\":\"arm_cb_trial\",\"world\":\"$w\",\"trial\":$tr}",
+                                "🎯 Zapnut automatický start CB (Svět $w • Zkouška $tr)"
+                            )
+                        },
+                        onDisarmTrial = {
+                            sendAction(
+                                "{\"action\":\"disarm_cb_trial\"}",
+                                "⏹ Automatický start CB zrušen"
+                            )
+                        }
                     )
 
                     KiControlsSectionCard(
@@ -434,6 +507,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                                 sendAction("{\"action\":\"set_watchdog_interval\",\"intervalMin\":$mins}", msg)
                             },
                             onRestartBrowserNow = {
+                                sawWatchdogRestarting = true
                                 status = status.copy(watchdog = status.watchdog.copy(restarting = true))
                                 sendAction(
                                     "{\"action\":\"restart_browser_now\",\"world\":\"${activeSpec.letter}\"}",
@@ -530,12 +604,15 @@ private fun HeaderAndServerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val dotCol = if (!status.online) ErrRed else if (status.autoToggle || status.ki.active) OkGreenBright else WarnAmber
+            val dotCol = if (!status.online) ErrRed else if (status.autoToggle || status.ki.active || status.cbTrial.armed) OkGreenBright else WarnAmber
             Box(Modifier.size(11.dp).clip(CircleShape).background(dotCol))
             Shield3DLogo(Modifier.size(32.dp))
             Column(modifier = Modifier.weight(1f)) {
+                val execTag = if (status.autoToggle && status.execWorld.isNotBlank() && status.watchedWorlds.size > 1) {
+                    " (běží ${status.execWorld})"
+                } else ""
                 Text(
-                    text = "CB & KI Dispečer • ${activeSpec.title}",
+                    text = "CB & KI Dispečer • ${activeSpec.title}$execTag",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -638,7 +715,20 @@ private fun StatusSummaryCard(
     DispecerCard {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val f9Col = if (status.autoToggle) OkGreenBright else WarnAmber
-            StatusPill(if (status.autoToggle) "🟢 F9: ZAPNUTO" else "⏸ F9: VYPNUTO", f9Col, f9Col)
+            val f9Txt = when {
+                status.watchedWorlds.size > 1 -> "🟢 F9: ${status.watchedWorlds.joinToString(", ")}"
+                status.watchedWorlds.size == 1 -> "🟢 F9: Svět ${status.watchedWorlds.first()}"
+                status.autoToggle -> "🟢 F9: ZAPNUTO"
+                else -> "⏸ F9: VYPNUTO"
+            }
+            StatusPill(f9Txt, f9Col, f9Col)
+            if (status.cbTrial.armed) {
+                StatusPill(
+                    "🎯 Start CB: ${status.cbTrial.targetWorld} (Zk. ${status.cbTrial.trial})",
+                    OkGreenBright,
+                    OkGreenBright
+                )
+            }
             if (status.ki.active || status.ki.inKiMap || status.ki.sessionFights > 0) {
                 val kiCol = if (status.ki.active) OkGreenBright else AccentCyanLight
                 val kiTxt = if (status.ki.active) "🟢 KI: BĚŽÍ (${status.ki.sessionFights})" else "🌀 KI: ${status.ki.sessionFights}"
@@ -653,12 +743,16 @@ private fun StatusSummaryCard(
                 StatusPill("🏁 ${status.seasonRemainingTxt}", seaCol, seaCol)
             }
             val fightsVal = if (telemetryMatchesWorld) status.sessionFights else 0
-            val campsPart = if (telemetryMatchesWorld && status.sessionCampsBuilt > 0) " • 🏰 ${status.sessionCampsBuilt}" else ""
+            val campsPart = if (telemetryMatchesWorld && (status.sessionCampsBuilt > 0 || status.pendingCampsCount > 0)) {
+                val pendSuffix = if (status.pendingCampsCount > 0) " (+${status.pendingCampsCount})" else ""
+                " • 🏰 ${status.sessionCampsBuilt}$pendSuffix"
+            } else ""
             StatusPill("CB bojů: $fightsVal$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
         }
 
         val headline = when {
             !status.online -> status.engineNote
+            status.cbTrial.armed -> status.cbTrial.note.ifBlank { "🎯 Čekám na start kola CB a nastavení zkoušky..." }
             status.ki.active -> status.ki.note.ifBlank { "⚡ KI Automat běží (Artilerie + 10/10 zdraví)" }
             !telemetryMatchesWorld -> "${activeSpec.title} (${activeSpec.czCode}) zatím neposílá data • otevři ho v novém okně"
             else -> status.statusText.ifBlank { status.engineNote.ifBlank { status.cmd } }
@@ -735,11 +829,20 @@ private fun MainControlsCard(
     onSendAction: (String, String) -> Unit
 ) {
     val worldInCb = telemetryMatchesWorld && status.inCbMap
+    val thisWatched = status.worldWatched ||
+        activeSpec.letter in status.watchedWorlds ||
+        (status.autoToggle && status.watchedWorlds.isEmpty())
+    val f9BtnLabel = when {
+        thisWatched && status.watchedWorlds.size > 1 -> "⏸ Odebrat F9 (${activeSpec.letter})"
+        thisWatched -> "⏸ Pozastavit F9 (${activeSpec.letter})"
+        status.autoToggle -> "▶ Přidat do F9 (${activeSpec.letter})"
+        else -> "▶ Zapnout F9 (${activeSpec.letter})"
+    }
     DispecerCard {
         EqualHeightRow {
             ActionTileButton(
-                label = if (status.autoToggle) "⏸ Pozastavit F9" else "▶ Zapnout F9",
-                containerColor = if (status.autoToggle) WarnAmber else OkGreen,
+                label = f9BtnLabel,
+                containerColor = if (thisWatched) WarnAmber else OkGreen,
                 contentColor = Color.White,
                 modifier = Modifier.weight(1f).fillMaxHeight()
             ) { onSendAction("{\"action\":\"toggle_auto\",\"world\":\"${activeSpec.letter}\"}", "") }

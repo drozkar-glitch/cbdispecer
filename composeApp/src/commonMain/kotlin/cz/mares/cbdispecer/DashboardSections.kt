@@ -49,8 +49,9 @@ fun WorldsSectionCard(
 ) {
     val primarySpecs = ALL_FOE_WORLDS.filter { it.isPrimary }
     val extraSpecs = ALL_FOE_WORLDS.filter { !it.isPrimary }
+    val watchedSet = status.watchedWorlds.toSet()
     val anyExtraLiveOrSelected = extraSpecs.any {
-        it.letter == selectedWorld || status.worlds[it.letter]?.online == true
+        it.letter == selectedWorld || status.worlds[it.letter]?.online == true || status.worlds[it.letter]?.f9Armed == true || it.letter in watchedSet
     }
     val selectedSpec = findWorldSpec(selectedWorld)
     val selectedRuntime = status.worlds[selectedSpec.letter]
@@ -63,7 +64,7 @@ fun WorldsSectionCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "🌍 Světy FoE",
+                text = "🌍 Světy FoE (priorita H)",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -95,18 +96,22 @@ fun WorldsSectionCard(
                 val rt = status.worlds[spec.letter]
                 val isSelected = spec.letter == selectedSpec.letter
                 val isLive = rt?.online == true
+                val isArmed = rt?.f9Armed == true || spec.letter in watchedSet
                 val borderCol = when {
                     isSelected -> MaterialTheme.colorScheme.primary
+                    isArmed -> OkGreenBright
                     isLive -> OkGreenBright.copy(alpha = 0.7f)
                     else -> MaterialTheme.colorScheme.outline
                 }
-                val bgCol = if (isSelected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                val bgCol = when {
+                    isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    isArmed -> OkGreen.copy(alpha = 0.12f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
                 }
                 val subTxt = when {
                     !status.online -> spec.czCode
+                    isArmed && isLive && rt?.attrition != null -> "F9 • Osl. ${rt.attrition}"
+                    isArmed -> "F9 hlídá"
                     isLive && rt?.attrition != null -> "Osl. ${rt.attrition}"
                     isLive && rt?.inCbMap == true -> "Mapa CB"
                     isLive -> "Ve městě"
@@ -118,7 +123,7 @@ fun WorldsSectionCard(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     shape = RoundedCornerShape(13.dp),
                     color = bgCol,
-                    border = BorderStroke(if (isSelected) 1.8.dp else 1.dp, borderCol)
+                    border = BorderStroke(if (isSelected) 1.8.dp else if (isArmed) 1.5.dp else 1.dp, borderCol)
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -126,14 +131,18 @@ fun WorldsSectionCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isLive) OkGreenBright else MaterialTheme.colorScheme.outline)
-                            )
+                            if (isArmed) {
+                                Text(text = "🎯", fontSize = 11.sp, maxLines = 1)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isLive) OkGreenBright else MaterialTheme.colorScheme.outline)
+                                )
+                            }
                             Text(
                                 text = spec.title,
                                 fontSize = 13.sp,
@@ -145,7 +154,7 @@ fun WorldsSectionCard(
                         Text(
                             text = subTxt,
                             fontSize = 11.sp,
-                            color = if (isLive) OkGreenBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isLive || isArmed) OkGreenBright else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -160,20 +169,30 @@ fun WorldsSectionCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 extraSpecs.forEach { spec ->
-                    val isLive = status.worlds[spec.letter]?.online == true
+                    val rt = status.worlds[spec.letter]
+                    val isLive = rt?.online == true
+                    val isArmed = rt?.f9Armed == true || spec.letter in watchedSet
                     val isSelected = spec.letter == selectedSpec.letter
                     val brd = when {
                         isSelected -> MaterialTheme.colorScheme.primary
-                        isLive -> OkGreenBright
+                        isArmed || isLive -> OkGreenBright
                         else -> MaterialTheme.colorScheme.outline
                     }
                     Surface(
                         onClick = { onSelectWorld(spec) },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                        color = when {
+                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            isArmed -> OkGreen.copy(alpha = 0.12f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
                         border = BorderStroke(if (isSelected) 1.6.dp else 1.dp, brd)
                     ) {
-                        val dot = if (isLive) "🟢 " else ""
+                        val dot = when {
+                            isArmed -> "🎯 "
+                            isLive -> "🟢 "
+                            else -> ""
+                        }
                         Text(
                             text = "$dot${spec.letter} (${spec.czCode})",
                             fontSize = 12.sp,

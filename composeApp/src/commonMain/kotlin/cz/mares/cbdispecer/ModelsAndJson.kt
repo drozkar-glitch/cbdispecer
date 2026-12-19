@@ -31,6 +31,17 @@ fun findWorldSpec(letterOrCode: String): FoeWorldSpec {
     return ALL_FOE_WORLDS.first { it.letter == "H" }
 }
 
+val CBT_ORDERED_WORLDS: List<FoeWorldSpec> = listOf(
+    findWorldSpec("H"),
+    findWorldSpec("A"),
+    findWorldSpec("B"),
+    findWorldSpec("C"),
+    findWorldSpec("D"),
+    findWorldSpec("E"),
+    findWorldSpec("F"),
+    findWorldSpec("G")
+)
+
 fun detectWorldLetterFromUrl(url: String): String? {
     val low = url.lowercase()
     return ALL_FOE_WORLDS.firstOrNull { low.contains("${it.czCode}.forgeofempires.com") }?.letter
@@ -69,11 +80,25 @@ data class KiRuntimeInfo(
     val note: String = ""
 )
 
+data class CbTrialInfo(
+    val supported: Boolean = false,
+    val armed: Boolean = false,
+    val busy: Boolean = false,
+    val phase: String = "IDLE",
+    val targetWorld: String = "H",
+    val trial: Int = 50,
+    val trialsByWorld: kotlin.collections.Map<String, Int> = emptyMap(),
+    val lastDoneTxt: String = "",
+    val note: String = ""
+)
+
 data class WorldRuntimeInfo(
     val letter: String,
     val online: Boolean = false,
     val windowOpen: Boolean = false,
     val inCbMap: Boolean = false,
+    val f9Armed: Boolean = false,
+    val pendingCamps: Int = 0,
     val attrition: Int? = null,
     val maxAttrition: Int = 110,
     val ignoreLimits: Boolean = false,
@@ -99,12 +124,17 @@ data class DispecerStatus(
     val foeWindowFound: Boolean = false,
     val foeForeground: Boolean = false,
     val activeWorld: String = "",
+    val viewWorld: String = "",
+    val execWorld: String = "",
+    val watchedWorlds: List<String> = emptyList(),
+    val worldWatched: Boolean = false,
     val telemetryWorld: String = "",
     val cmd: String = "IDLE",
     val engineNote: String = "Připojování k PC serveru...",
     val worldLabel: String = "",
     val statusText: String = "",
     val attrition: Int? = null,
+    val activeTrial: Int? = null,
     val maxAttrition: Int = 110,
     val maxPenalty: Int = 20,
     val stopMargin: Int = 0,
@@ -115,11 +145,13 @@ data class DispecerStatus(
     val seasonRemainingTxt: String = "",
     val sessionFights: Int = 0,
     val sessionCampsBuilt: Int = 0,
+    val pendingCampsCount: Int = 0,
     val cbEntryX: Int = 1353,
     val cbEntryY: Int = 342,
     val wol: WolServerInfo = WolServerInfo(),
     val watchdog: BrowserWatchdogInfo = BrowserWatchdogInfo(),
     val ki: KiRuntimeInfo = KiRuntimeInfo(),
+    val cbTrial: CbTrialInfo = CbTrialInfo(),
     val targets: List<SectorTargetItem> = emptyList(),
     val worlds: kotlin.collections.Map<String, WorldRuntimeInfo> = emptyMap(),
     val logs: List<String> = emptyList(),
@@ -149,20 +181,26 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     foeWindowFound = true,
     foeForeground = true,
     activeWorld = "H",
+    viewWorld = "H",
+    execWorld = "H",
+    watchedWorlds = listOf("H", "B"),
+    worldWatched = true,
     telemetryWorld = "H",
     cmd = "WAIT:E3A_913s",
-    engineNote = "CB Autopilot ZAPNUT (F9) • hlídám mapu i na pozadí",
+    engineNote = "CB Hlídač ZAPNUT pro Svět H • hlídané světy: H, B (Svět H má prioritu)",
     worldLabel = "Svět H",
     statusText = "⏳ Čekám na 🎯 E3A: 15:13 (20% OK)",
     attrition = 84,
+    activeTrial = 50,
     maxAttrition = 110,
     maxPenalty = 20,
     stopMargin = 0,
     fightUnmarked = true,
     autoBuildCamps = true,
-    seasonRemainingTxt = "7h 54m",
+    seasonRemainingTxt = "7d 14h",
     sessionFights = 451,
     sessionCampsBuilt = 4,
+    pendingCampsCount = 0,
     watchdog = BrowserWatchdogInfo(
         supported = true,
         intervalMin = 60,
@@ -179,20 +217,28 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
         sessionFights = 18,
         kiEntryX = 1486,
         kiEntryY = 379,
-        note = "Připraveno — otevři bojový uzel v KI a zapni F6"
+        note = "Připraveno • otevři bojový uzel v KI a zapni F6"
+    ),
+    cbTrial = CbTrialInfo(
+        supported = true,
+        armed = false,
+        targetWorld = "H",
+        trial = 50,
+        trialsByWorld = mapOf("H" to 50, "A" to 30, "B" to 23),
+        note = "Před 8:00 zkontroluje/restartuje Chrome, počká na start CB, nastaví zkoušku a předá do F9."
     ),
     targets = listOf(
         SectorTargetItem("E3A", 20, "🔒 15:13", true),
         SectorTargetItem("F5C", 20, "119 / 120", true)
     ),
     worlds = mapOf(
-        "A" to WorldRuntimeInfo("A", online = true, windowOpen = true, inCbMap = false, attrition = 25, statusText = "Město"),
-        "B" to WorldRuntimeInfo("B", online = false, windowOpen = false),
-        "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, attrition = 84, statusText = "CB aktivní")
+        "A" to WorldRuntimeInfo("A", online = true, windowOpen = true, inCbMap = false, f9Armed = false, attrition = 25, statusText = "Město"),
+        "B" to WorldRuntimeInfo("B", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 38, statusText = "CB aktivní"),
+        "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 84, statusText = "CB aktivní")
     ),
     logs = listOf(
-        "[09:30:02] Server i klavesove zkratky aktivni (F9 / F6 / F8 / F7 / Ctrl+Esc)",
-        "[09:31:18] Vstup do Cechovnich bitev uspesny • Svět H aktivni"
+        "[09:30:02] Server i zkratky aktivni (F9 zapne/vypne aktualni svet • priorita H)",
+        "[09:31:18] CB Hlidac ZAPNUT pro Svet H • hlidane svety: H, B"
     )
 )
 
@@ -312,6 +358,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
     val wolObj = root.obj("wol")
     val wdObj = root.obj("watchdog")
     val kiObj = root.obj("ki")
+    val cbtObj = root.obj("cbTrial")
     val cmd = root.str("cmd", "IDLE")
     val targets = tel?.arr("targets")?.mapNotNull { item ->
         val o = item as? JsonVal.Obj ?: return@mapNotNull null
@@ -380,6 +427,36 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         )
     }
 
+    val cbTrialInfo = if (cbtObj != null) {
+        val byWMap = LinkedHashMap<String, Int>()
+        val byWObj = cbtObj.obj("trialsByWorld")
+        if (byWObj != null) {
+            for (k in byWObj.fields.keys) {
+                val cleanK = k.trim().uppercase()
+                val v = byWObj.intOrNull(k)
+                if (cleanK.isNotEmpty() && v != null) {
+                    byWMap[cleanK] = v.coerceIn(1, 50)
+                }
+            }
+        }
+        val tgtW = findWorldSpec(cbtObj.str("targetWorld", "H")).letter
+        val trVal = cbtObj.int("trial", 50).coerceIn(1, 50)
+        if (!byWMap.containsKey(tgtW)) byWMap[tgtW] = trVal
+        CbTrialInfo(
+            supported = cbtObj.bool("supported", true),
+            armed = cbtObj.bool("armed", false),
+            busy = cbtObj.bool("busy", false),
+            phase = cbtObj.str("phase", "IDLE"),
+            targetWorld = tgtW,
+            trial = trVal,
+            trialsByWorld = byWMap,
+            lastDoneTxt = cbtObj.str("lastDoneTxt", ""),
+            note = cbtObj.str("note", "")
+        )
+    } else {
+        CbTrialInfo(supported = false)
+    }
+
     val rawTelLetter = tel?.str("worldLetter", "")?.trim()?.uppercase().orEmpty()
     val telUrlLetter = detectWorldLetterFromUrl(tel?.str("worldUrl", "").orEmpty()).orEmpty()
     val cfgUrlLetter = detectWorldLetterFromUrl(cfg?.str("default_foe_url", "").orEmpty()).orEmpty()
@@ -388,6 +465,24 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         .ifEmpty { liveTelWorld }
         .ifEmpty { cfgUrlLetter }
         .ifEmpty { "H" }
+    val detectedView = root.str("viewWorld", "").trim().uppercase().ifEmpty { detectedActive }
+    val autoOn = root.bool("autoToggle", false)
+
+    val parsedWatched = if (rootFields.containsKey("watchedWorlds")) {
+        root.arr("watchedWorlds").mapNotNull { (it as? JsonVal.Str)?.value?.trim()?.uppercase() }.filter { it.isNotEmpty() }
+    } else {
+        if (autoOn && detectedActive.isNotEmpty()) listOf(detectedActive) else emptyList()
+    }
+    val watchedSet = parsedWatched.toSet()
+    val detectedExec = root.str("execWorld", "").trim().uppercase()
+        .ifEmpty { parsedWatched.firstOrNull().orEmpty() }
+    val isViewWatched = if (rootFields.containsKey("worldWatched")) {
+        root.bool("worldWatched", false)
+    } else if (rootFields.containsKey("watchedWorlds")) {
+        detectedView in watchedSet
+    } else {
+        autoOn
+    }
 
     val worldsMap = LinkedHashMap<String, WorldRuntimeInfo>()
     for (wItem in root.arr("worlds")) {
@@ -399,6 +494,8 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
             online = wo.bool("online", false),
             windowOpen = wo.bool("windowOpen", wo.bool("online", false)),
             inCbMap = wo.bool("inCbMap", false),
+            f9Armed = wo.bool("f9Armed", ltr in watchedSet),
+            pendingCamps = wo.int("pendingCamps", 0),
             attrition = wo.intOrNull("attrition"),
             maxAttrition = wo.int("maxAttrition", 110),
             ignoreLimits = wo.bool("ignoreLimits", false),
@@ -415,6 +512,8 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
             online = true,
             windowOpen = foeWin || bridgeOn,
             inCbMap = inCb,
+            f9Armed = autoOn,
+            pendingCamps = tel?.int("pendingCampsCount", 0) ?: 0,
             attrition = tel?.intOrNull("attrition"),
             maxAttrition = tel?.int("maxAttrition", 110) ?: 110,
             ignoreLimits = tel?.bool("ignoreLimits", false) ?: false,
@@ -425,26 +524,31 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         )
     }
 
-    val activeEntry = worldsMap[detectedActive]
-    val effEntryX = activeEntry?.cbEntryX ?: defEntryX
-    val effEntryY = activeEntry?.cbEntryY ?: defEntryY
-    val effWorldLabel = tel?.str("worldLabel", "").orEmpty().ifBlank { findWorldSpec(detectedActive).title }
+    val viewEntry = worldsMap[detectedView] ?: worldsMap[detectedActive]
+    val effEntryX = viewEntry?.cbEntryX ?: defEntryX
+    val effEntryY = viewEntry?.cbEntryY ?: defEntryY
+    val effWorldLabel = tel?.str("worldLabel", "").orEmpty().ifBlank { findWorldSpec(detectedView).title }
 
     return DispecerStatus(
         online = true,
         multiWorldServer = hasMultiWorld,
-        autoToggle = root.bool("autoToggle", false),
+        autoToggle = autoOn || parsedWatched.isNotEmpty(),
         bridgeOnline = bridgeOn,
         inCbMap = inCb,
         foeWindowFound = foeWin,
         foeForeground = root.bool("foeForeground", false),
         activeWorld = detectedActive,
+        viewWorld = detectedView,
+        execWorld = detectedExec,
+        watchedWorlds = parsedWatched,
+        worldWatched = isViewWatched,
         telemetryWorld = liveTelWorld,
         cmd = cmd,
         engineNote = root.str("engineNote", ""),
         worldLabel = effWorldLabel,
         statusText = tel?.str("statusText", "").orEmpty(),
         attrition = tel?.intOrNull("attrition"),
+        activeTrial = tel?.intOrNull("activeTrial"),
         maxAttrition = tel?.int("maxAttrition", 110) ?: 110,
         maxPenalty = tel?.int("maxPenalty", 20) ?: 20,
         stopMargin = tel?.int("stopMargin", 0) ?: 0,
@@ -455,11 +559,13 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
         seasonRemainingTxt = tel?.str("seasonRemainingTxt", "").orEmpty(),
         sessionFights = tel?.int("sessionFights", 0) ?: 0,
         sessionCampsBuilt = tel?.int("sessionCampsBuilt", 0) ?: 0,
+        pendingCampsCount = tel?.int("pendingCampsCount", 0) ?: 0,
         cbEntryX = effEntryX,
         cbEntryY = effEntryY,
         wol = wolInfo,
         watchdog = watchdogInfo,
         ki = kiInfo,
+        cbTrial = cbTrialInfo,
         targets = targets,
         worlds = worldsMap,
         logs = root.arr("logs").mapNotNull { (it as? JsonVal.Str)?.value },
