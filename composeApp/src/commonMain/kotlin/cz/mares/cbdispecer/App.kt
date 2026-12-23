@@ -112,6 +112,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     var cbtWorld by remember { mutableStateOf("H") }
     var cbtTrialInput by remember { mutableStateOf("50") }
     var cbtSyncedOnce by remember { mutableStateOf(isPreview) }
+    var cbtServerSigByWorld by remember { mutableStateOf(emptyMap<String, String>()) }
 
     var penInput by remember { mutableStateOf("20") }
     var attInput by remember { mutableStateOf("110") }
@@ -169,10 +170,31 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                     setFeedback("")
                 }
             }
-            if (parsed.cbTrial.supported && (!cbtSyncedOnce || parsed.cbTrial.armed || parsed.cbTrial.nextDayBusy)) {
-                cbtWorld = findWorldSpec(parsed.cbTrial.targetWorld).letter
-                cbtTrialInput = parsed.cbTrial.trial.toString()
-                cbtSyncedOnce = true
+            if (parsed.cbTrial.supported) {
+                val nextSigMap = LinkedHashMap<String, String>()
+                for (ws in ALL_FOE_WORLDS) {
+                    val effVal = resolveEffectiveWorldTrialValue(parsed, ws.letter)
+                    val effNd = resolveEffectiveNextDayTrial(parsed, ws.letter) ?: -1
+                    nextSigMap[ws.letter] = "$effVal:$effNd"
+                }
+                if (!cbtSyncedOnce || parsed.cbTrial.armed || parsed.cbTrial.nextDayBusy) {
+                    val tgt = findWorldSpec(parsed.cbTrial.targetWorld).letter
+                    cbtWorld = tgt
+                    val v = if (parsed.cbTrial.armed || parsed.cbTrial.nextDayBusy) {
+                        parsed.cbTrial.trial
+                    } else {
+                        resolveEffectiveWorldTrialValue(parsed, tgt)
+                    }
+                    cbtTrialInput = v.toString()
+                    cbtSyncedOnce = true
+                } else {
+                    val prevSig = cbtServerSigByWorld[cbtWorld]
+                    val curSig = nextSigMap[cbtWorld]
+                    if (prevSig != null && curSig != null && prevSig != curSig) {
+                        cbtTrialInput = resolveEffectiveWorldTrialValue(parsed, cbtWorld).toString()
+                    }
+                }
+                cbtServerSigByWorld = nextSigMap
             }
 
             if (parsed.wol.mac.isNotBlank() && parsed.wol.wakeArmed) {
@@ -348,6 +370,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             showServerCfg = false
                             worldSyncedFromServer = false
                             cbtSyncedOnce = false
+                            cbtServerSigByWorld = emptyMap()
                             limitsSyncedWorld = ""
                             scope.launch { fetchNow() }
                         }
@@ -420,11 +443,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         onSelectTrialWorld = { w ->
                             val cleanW = findWorldSpec(w).letter
                             cbtWorld = cleanW
-                            val remembered = status.cbTrial.nextDayTrialsByWorld[cleanW]
-                                ?: status.cbTrial.trialsByWorld[cleanW]
-                            if (remembered != null) {
-                                cbtTrialInput = remembered.toString()
-                            }
+                            cbtTrialInput = resolveEffectiveWorldTrialValue(status, cleanW).toString()
                         },
                         onTrialInputChange = { next -> cbtTrialInput = next },
                         onSaveTrial = { w, tr ->
@@ -778,12 +797,14 @@ private fun StatusSummaryCard(
                 val seaCol = if (status.campCutoffActive) WarnAmber else OkGreenBright
                 StatusPill("🏁 ${status.seasonRemainingTxt}", seaCol, seaCol)
             }
-            val fightsVal = if (telemetryMatchesWorld) status.sessionFights else 0
+            val fightsVal = if (telemetryMatchesWorld) status.sessionFights else (status.worlds[activeSpec.letter]?.sessionFights ?: 0)
+            val seasonVal = if (telemetryMatchesWorld) status.seasonFights else status.worlds[activeSpec.letter]?.seasonFights
+            val seasonPart = if (seasonVal != null && seasonVal >= 0) " • Kolo: $seasonVal" else ""
             val campsPart = if (telemetryMatchesWorld && (status.sessionCampsBuilt > 0 || status.pendingCampsCount > 0)) {
                 val pendSuffix = if (status.pendingCampsCount > 0) " (+${status.pendingCampsCount})" else ""
                 " • 🏰 ${status.sessionCampsBuilt}$pendSuffix"
             } else ""
-            StatusPill("CB bojů: $fightsVal$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
+            StatusPill("CB dnes: $fightsVal$seasonPart$campsPart", MaterialTheme.colorScheme.outline, MaterialTheme.colorScheme.onSurface)
         }
 
         val headline = when {

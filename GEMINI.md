@@ -31,6 +31,9 @@
 - `iosApp/project.yml`, `iosApp/iosApp/Info.plist` — Konfigurace iOS cíle pro XcodeGen.
 
 ## 4. Poslední hotové změny
+- **2026-12-23 (večer):** Živá obousměrná synchronizace zkoušky na další den (`selectedTrial` z paketů Inna) a trvalý počet bojů (`CB dnes` + `Kolo`):
+  1. Při zrušení naplánované zkoušky červeným `[X]` přímo ve hře na PC (`selectedTrial == activeTrial`) nebo při změně zkoušky ve hře se v `CbTrialSection.kt` a `App.kt` okamžitě smaže příznak `Zítra XX` a číslo v poli se automaticky srovná na aktuální hodnotu ze hry.
+  2. Zobrazení denního počtu bojů odolného vůči restartu Chrome (`CB dnes`) a celkového počtu vyhraných bojů v kole CB (`Kolo: X` z `getPlayerLeaderboard`).
 - **2026-12-23 (odpoledne):** Přidána možnost změnit u zapnutého světa Zkoušku (`1–50`) na další den (platnou od půlnoci času serveru):
   1. V `CbTrialSection.kt`, `ModelsAndJson.kt` a `App.kt` doplněno zobrazení stavu zapnutého světa, dnešní aktivní zkoušky (`activeTrial`) i naplánované zkoušky na další den (`nextDayTrialsByWorld`) a tlačítko **`📅 Změnit na další den (T)`** volající akci `set_next_day_trial` na PC serveru `PmCbDispecer`.
 - **2026-12-23:** Kompletní revize a optimalizace aplikace:

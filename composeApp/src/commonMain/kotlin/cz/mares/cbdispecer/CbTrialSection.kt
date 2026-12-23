@@ -32,12 +32,44 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+fun resolveEffectiveNextDayTrial(
+    status: DispecerStatus,
+    worldLetter: String
+): Int? {
+    val rt = status.worlds[worldLetter]
+    val today = rt?.activeTrial ?: if (status.telemetryWorld == worldLetter) status.activeTrial else null
+    val liveSel = rt?.selectedTrial ?: if (status.telemetryWorld == worldLetter) status.selectedTrial else null
+    if (today != null && liveSel != null) {
+        return if (liveSel != today) liveSel else null
+    }
+    val fromServerMap = status.cbTrial.nextDayTrialsByWorld[worldLetter]
+    if (today != null && fromServerMap != null && fromServerMap == today) {
+        return null
+    }
+    return fromServerMap
+}
+
+fun resolveEffectiveWorldTrialValue(
+    status: DispecerStatus,
+    worldLetter: String
+): Int {
+    val rt = status.worlds[worldLetter]
+    val liveSel = rt?.selectedTrial ?: if (status.telemetryWorld == worldLetter) status.selectedTrial else null
+    if (liveSel != null && liveSel in 1..50) return liveSel
+    resolveEffectiveNextDayTrial(status, worldLetter)?.let { return it }
+    status.cbTrial.trialsByWorld[worldLetter]?.let { return it }
+    val today = rt?.activeTrial ?: if (status.telemetryWorld == worldLetter) status.activeTrial else null
+    if (today != null && today in 1..50) return today
+    return status.cbTrial.trial.coerceIn(1, 50)
+}
+
 @Composable
 private fun CbtWorldChip(
     spec: FoeWorldSpec,
     selected: Boolean,
     enabled: Boolean,
     isRunning: Boolean,
+    todayTrial: Int?,
     savedTrial: Int?,
     nextDayTrial: Int?,
     modifier: Modifier = Modifier,
@@ -56,7 +88,9 @@ private fun CbtWorldChip(
     }
     val txtCol = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     val subTxt = when {
+        todayTrial != null && nextDayTrial != null -> "$todayTrial → $nextDayTrial"
         nextDayTrial != null -> "Zítra $nextDayTrial"
+        todayTrial != null -> "Dnes $todayTrial"
         savedTrial != null -> "Zk. $savedTrial"
         else -> spec.czCode
     }
@@ -98,7 +132,11 @@ private fun CbtWorldChip(
             Text(
                 text = subTxt,
                 fontSize = 10.5.sp,
-                color = if (nextDayTrial != null) OkGreenBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = when {
+                    nextDayTrial != null -> AccentCyanLight
+                    todayTrial != null -> OkGreenBright
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -154,11 +192,11 @@ fun CbTrialSectionCard(
     val ndBusy = cbt.nextDayBusy
     val controlsLocked = armed || cbt.busy || ndBusy
     val worldSpec = findWorldSpec(if (armed || ndBusy) cbt.targetWorld else selectedTrialWorld)
-    val parsedTrial = (trialInput.toIntOrNull() ?: cbt.trial).coerceIn(1, 50)
+    val parsedTrial = (trialInput.toIntOrNull() ?: resolveEffectiveWorldTrialValue(status, worldSpec.letter)).coerceIn(1, 50)
     val worldRt = status.worlds[worldSpec.letter]
     val isWorldRunning = worldRt?.windowOpen == true || worldRt?.online == true
     val todayTrial = worldRt?.activeTrial ?: if (status.telemetryWorld == worldSpec.letter) status.activeTrial else null
-    val scheduledNextTrial = cbt.nextDayTrialsByWorld[worldSpec.letter]
+    val scheduledNextTrial = resolveEffectiveNextDayTrial(status, worldSpec.letter)
 
     fun stepTrial(delta: Int) {
         if (controlsLocked) return
@@ -191,6 +229,10 @@ fun CbTrialSectionCard(
                     pillTxt = "🟢 START (${cbt.targetWorld} • Zk. ${cbt.trial})"
                     pillCol = OkGreenBright
                 }
+                todayTrial != null && scheduledNextTrial != null -> {
+                    pillTxt = "Dnes $todayTrial → Zítra $scheduledNextTrial"
+                    pillCol = AccentCyanLight
+                }
                 todayTrial != null -> {
                     pillTxt = "Dnes Zk. $todayTrial"
                     pillCol = OkGreenBright
@@ -218,13 +260,16 @@ fun CbTrialSectionCard(
             ) {
                 for (spec in rowSpecs) {
                     val rt = status.worlds[spec.letter]
+                    val chipToday = rt?.activeTrial ?: if (status.telemetryWorld == spec.letter) status.activeTrial else null
+                    val chipNext = resolveEffectiveNextDayTrial(status, spec.letter)
                     CbtWorldChip(
                         spec = spec,
                         selected = spec.letter == worldSpec.letter,
                         enabled = !controlsLocked,
                         isRunning = rt?.windowOpen == true || rt?.online == true,
+                        todayTrial = chipToday,
                         savedTrial = cbt.trialsByWorld[spec.letter],
-                        nextDayTrial = cbt.nextDayTrialsByWorld[spec.letter],
+                        nextDayTrial = chipNext,
                         modifier = Modifier.weight(1f),
                         onClick = { onSelectTrialWorld(spec.letter) }
                     )
@@ -236,8 +281,13 @@ fun CbTrialSectionCard(
             if (isWorldRunning) {
                 append("🟢 ${worldSpec.title} je zapnutý")
                 if (todayTrial != null) append(" • Dnes běží Zk. $todayTrial")
-                if (scheduledNextTrial != null) append(" • Na další den: Zk. $scheduledNextTrial")
-                append(" (změna platí od půlnoci)")
+                if (scheduledNextTrial != null) {
+                    append(" • Na další den: Zk. $scheduledNextTrial (od půlnoci)")
+                } else if (todayTrial != null) {
+                    append(" (na další den beze změny)")
+                } else {
+                    append(" (změna platí od půlnoci)")
+                }
             } else {
                 append("⚪ ${worldSpec.title} není zapnutý • pro změnu na další den (klávesa T) ho nejprve otevři")
             }
