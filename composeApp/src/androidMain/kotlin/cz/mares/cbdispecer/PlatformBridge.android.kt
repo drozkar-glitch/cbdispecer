@@ -14,6 +14,7 @@ import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.net.HttpURLConnection
@@ -30,9 +31,11 @@ private const val PREF_ASKED_LOCAL_NET = "asked_local_net_perm"
 
 private var appCtx: Context? = null
 private var currentActivity: Activity? = null
+private var foregroundActivity: Activity? = null
 private var permissionLauncherFn: ((String) -> Unit)? = null
 private var manualRequestPendingSettingsFallback = false
 private val permissionRevisionState = mutableIntStateOf(0)
+private val appForegroundState = mutableStateOf(true)
 
 fun initAndroidPlatform(context: Context) {
     appCtx = context.applicationContext
@@ -47,6 +50,19 @@ fun detachAndroidLocalNetworkRequester(activity: Activity) {
     if (currentActivity === activity) {
         currentActivity = null
         permissionLauncherFn = null
+    }
+    if (foregroundActivity === activity) {
+        foregroundActivity = null
+    }
+}
+
+fun setAndroidAppForeground(activity: Activity, inForeground: Boolean) {
+    if (inForeground) {
+        foregroundActivity = activity
+        appForegroundState.value = true
+    } else if (foregroundActivity === activity || foregroundActivity == null) {
+        foregroundActivity = null
+        appForegroundState.value = false
     }
 }
 
@@ -131,6 +147,12 @@ actual fun rememberPlatformPermissionRevision(): Int {
     return rev
 }
 
+@Composable
+actual fun rememberPlatformAppInForeground(): Boolean {
+    val fg by appForegroundState
+    return fg
+}
+
 private val IPV4_LITERAL_RE = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
 private fun ipv4ToInt(addr: Inet4Address): Int {
@@ -148,12 +170,19 @@ private fun isIpInPrefix(target: Inet4Address, netAddr: Inet4Address, prefixLen:
     return (ipv4ToInt(target) and mask) == (ipv4ToInt(netAddr) and mask)
 }
 
-private fun selectBestNetworkForUrl(parsedUrl: URL): Network? {
-    val ctx = appCtx ?: return null
-    val host = parsedUrl.host ?: return null
-    if (!IPV4_LITERAL_RE.matches(host)) return null
-    val targetIpv4 = runCatching { InetAddress.getByName(host) as? Inet4Address }.getOrNull() ?: return null
-    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+private data class SelectedNetworkRoute(
+    val network: Network?,
+    val allowUnboundFallback: Boolean
+)
+
+private fun selectBestNetworkForUrl(parsedUrl: URL): SelectedNetworkRoute {
+    val ctx = appCtx ?: return SelectedNetworkRoute(null, false)
+    val host = parsedUrl.host ?: return SelectedNetworkRoute(null, false)
+    if (!IPV4_LITERAL_RE.matches(host)) return SelectedNetworkRoute(null, false)
+    val targetIpv4 = runCatching { InetAddress.getByName(host) as? Inet4Address }.getOrNull()
+        ?: return SelectedNetworkRoute(null, false)
+    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return SelectedNetworkRoute(null, false)
 
     val active = runCatching { cm.activeNetwork }.getOrNull()
     @Suppress("DEPRECATION")
@@ -166,6 +195,7 @@ private fun selectBestNetworkForUrl(parsedUrl: URL): Network? {
     }
 
     var hasActiveVpn = false
+    var matchedSubnetNet: Network? = null
     var firstWifiOrEth: Network? = null
 
     for (net in networks) {
@@ -177,20 +207,31 @@ private fun selectBestNetworkForUrl(parsedUrl: URL): Network? {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         if (isLanTransport) {
             if (firstWifiOrEth == null) firstWifiOrEth = net
-            val lp = runCatching { cm.getLinkProperties(net) }.getOrNull()
-            val sameSubnet = lp?.linkAddresses?.any { la ->
-                val la4 = la.address as? Inet4Address
-                la4 != null && isIpInPrefix(targetIpv4, la4, la.prefixLength)
-            } == true
-            if (sameSubnet) {
-                return net
+            if (matchedSubnetNet == null) {
+                val lp = runCatching { cm.getLinkProperties(net) }.getOrNull()
+                val sameSubnet = lp?.linkAddresses?.any { la ->
+                    val la4 = la.address as? Inet4Address
+                    la4 != null && isIpInPrefix(targetIpv4, la4, la.prefixLength)
+                } == true
+                if (sameSubnet) {
+                    matchedSubnetNet = net
+                }
             }
         }
     }
 
-    if (hasActiveVpn) return null
-    if (targetIpv4.isSiteLocalAddress && firstWifiOrEth != null) return firstWifiOrEth
-    return null
+    if (matchedSubnetNet != null) {
+        val differsFromDefault = hasActiveVpn || (active != null && active != matchedSubnetNet)
+        return SelectedNetworkRoute(matchedSubnetNet, allowUnboundFallback = differsFromDefault)
+    }
+    if (hasActiveVpn) {
+        return SelectedNetworkRoute(null, allowUnboundFallback = false)
+    }
+    if (targetIpv4.isSiteLocalAddress && firstWifiOrEth != null) {
+        val differsFromDefault = active != null && active != firstWifiOrEth
+        return SelectedNetworkRoute(firstWifiOrEth, allowUnboundFallback = differsFromDefault)
+    }
+    return SelectedNetworkRoute(null, allowUnboundFallback = false)
 }
 
 private fun openHttpConnectionOn(parsedUrl: URL, boundNet: Network?): HttpURLConnection {
@@ -207,11 +248,11 @@ private fun <T> executeWithNetworkFallback(
     block: (HttpURLConnection) -> T
 ): T {
     val parsedUrl = URL(urlStr)
-    val preferredNet = selectBestNetworkForUrl(parsedUrl)
-    if (preferredNet != null) {
+    val route = selectBestNetworkForUrl(parsedUrl)
+    if (route.network != null && route.allowUnboundFallback) {
         val firstTry = runCatching {
-            val conn = openHttpConnectionOn(parsedUrl, preferredNet)
-            conn.connectTimeout = (timeoutMs / 2).coerceAtLeast(1800)
+            val conn = openHttpConnectionOn(parsedUrl, route.network)
+            conn.connectTimeout = (timeoutMs / 2).coerceAtLeast(1500)
             conn.readTimeout = timeoutMs.coerceAtLeast(3000)
             try {
                 block(conn)
@@ -222,8 +263,9 @@ private fun <T> executeWithNetworkFallback(
         if (firstTry.isSuccess) return firstTry.getOrThrow()
     }
 
-    val conn = openHttpConnectionOn(parsedUrl, null)
-    conn.connectTimeout = timeoutMs.coerceAtLeast(3000)
+    val directNet = if (route.allowUnboundFallback) null else route.network
+    val conn = openHttpConnectionOn(parsedUrl, directNet)
+    conn.connectTimeout = (timeoutMs * 3 / 5).coerceIn(1800, 2600)
     conn.readTimeout = timeoutMs.coerceAtLeast(3500)
     try {
         return block(conn)

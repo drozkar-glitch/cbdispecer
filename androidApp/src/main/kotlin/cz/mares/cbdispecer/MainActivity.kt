@@ -27,9 +27,20 @@ class MainActivity : ComponentActivity() {
         requestAndroidLocalNetworkOnStartupIfNeeded()
     }
 
+    override fun onStart() {
+        super.onStart()
+        setAndroidAppForeground(this, true)
+    }
+
     override fun onResume() {
         super.onResume()
+        setAndroidAppForeground(this, true)
         refreshAndroidLocalNetworkPermissionState()
+    }
+
+    override fun onStop() {
+        setAndroidAppForeground(this, false)
+        super.onStop()
     }
 
     override fun onDestroy() {

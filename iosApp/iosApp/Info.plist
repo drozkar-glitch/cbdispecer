@@ -26,6 +26,8 @@
     <true/>
     <key>UILaunchScreen</key>
     <dict/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Aplikace se připojuje k PC serveru CB Dispečer v místní síti (Wi-Fi / VPN) a umožňuje jeho probuzení přes Wake-on-LAN.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>

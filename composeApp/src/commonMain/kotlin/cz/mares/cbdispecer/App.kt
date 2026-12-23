@@ -59,6 +59,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     }
 
     val permRevision = if (isPreview) 0 else rememberPlatformPermissionRevision()
+    val isAppInForeground = if (isPreview) true else rememberPlatformAppInForeground()
     val hasLocalNetPerm = if (isPreview) true else remember(permRevision) { platformHasLocalNetworkPermission() }
     val wolSender: WolSender? = if (isPreview) null else rememberWolSender()
 
@@ -125,15 +126,21 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
 
     suspend fun refreshPreviewOnce() {
         if (isPreview) return
+        val reqBaseUrl = activeBaseUrl
         val ts = platformCurrentEpochMs()
-        platformHttpGetBytes("$activeBaseUrl/api/screenshot.jpg?t=$ts").onSuccess { bytes ->
+        platformHttpGetBytes("$reqBaseUrl/api/screenshot.jpg?t=$ts").onSuccess { bytes ->
+            if (activeBaseUrl != reqBaseUrl || !showPreviewImg) return@onSuccess
             platformDecodeImage(bytes)?.let { previewBitmap = it }
         }
     }
 
     suspend fun fetchNow() {
         if (isPreview) return
-        platformHttpGetText("$activeBaseUrl/api/status?world=$selectedWorld").onSuccess { raw ->
+        val reqBaseUrl = activeBaseUrl
+        val reqSlot = activeSlot
+        val reqWorld = selectedWorld
+        platformHttpGetText("$reqBaseUrl/api/status?world=$reqWorld").onSuccess { raw ->
+            if (activeBaseUrl != reqBaseUrl || activeSlot != reqSlot) return@onSuccess
             val parsed = parseDispecerStatusJson(raw)
             val wasWaking = wakeCountdownSec > 0 && !status.online
             status = parsed
@@ -186,25 +193,29 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                 platformSavePref("wol_port", parsed.wol.port.toString())
             }
 
-            if (!worldSyncedFromServer && parsed.activeWorld.isNotBlank()) {
-                selectedWorld = findWorldSpec(parsed.activeWorld).letter
-                worldSyncedFromServer = true
-            }
-            val matchesSelected = parsed.telemetryWorld.isEmpty() || parsed.telemetryWorld == selectedWorld
-            if (parsed.bridgeOnline && matchesSelected && limitsSyncedWorld != selectedWorld) {
-                penInput = parsed.maxPenalty.toString()
-                attInput = parsed.maxAttrition.toString()
-                marInput = parsed.stopMargin.toString()
-                limitsSyncedWorld = selectedWorld
+            if (selectedWorld == reqWorld) {
+                if (!worldSyncedFromServer && parsed.activeWorld.isNotBlank()) {
+                    selectedWorld = findWorldSpec(parsed.activeWorld).letter
+                    worldSyncedFromServer = true
+                }
+                val exactWorldTelemetry = parsed.telemetryWorld == selectedWorld ||
+                    (!parsed.multiWorldServer && parsed.telemetryWorld.isEmpty())
+                if (parsed.bridgeOnline && exactWorldTelemetry && limitsSyncedWorld != selectedWorld) {
+                    penInput = parsed.maxPenalty.toString()
+                    attInput = parsed.maxAttrition.toString()
+                    marInput = parsed.stopMargin.toString()
+                    limitsSyncedWorld = selectedWorld
+                }
             }
         }.onFailure { err ->
+            if (activeBaseUrl != reqBaseUrl || activeSlot != reqSlot) return@onFailure
             val permHint = when {
                 !platformHasLocalNetworkPermission() ->
                     "Chybí povolení Místní síť v Androidu • klepni níže na Povolit přístup k místní síti"
                 wakeCountdownSec > 0 ->
                     "⚡ Magic Packet odeslán • čekám na spojení s notebookem (${wakeCountdownSec} s)..."
                 else ->
-                    "PC server nedostupný (${compactServerHost(activeBaseUrl)}) • zkontroluj Wi-Fi / VPN a běžící PmCbDispecer (${err.message ?: "offline"})"
+                    "PC server nedostupný (${compactServerHost(reqBaseUrl)}) • zkontroluj Wi-Fi / VPN a běžící PmCbDispecer (${err.message ?: "offline"})"
             }
             status = status.copy(online = false, engineNote = permHint)
         }
@@ -246,20 +257,22 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
     }
 
     if (!isPreview) {
-        LaunchedEffect(activeBaseUrl, permRevision, selectedWorld) {
+        LaunchedEffect(activeBaseUrl, permRevision, selectedWorld, isAppInForeground) {
+            if (!isAppInForeground) return@LaunchedEffect
             while (true) {
                 fetchNow()
                 delay(900L)
             }
         }
-        LaunchedEffect(wakeCountdownSec) {
-            if (wakeCountdownSec > 0) {
+        LaunchedEffect(wakeCountdownSec, isAppInForeground) {
+            if (isAppInForeground && wakeCountdownSec > 0) {
                 delay(1000L)
                 if (wakeCountdownSec > 0) wakeCountdownSec -= 1
             }
         }
-        LaunchedEffect(activeBaseUrl, showPreviewImg, permRevision) {
-            while (showPreviewImg) {
+        LaunchedEffect(activeBaseUrl, showPreviewImg, permRevision, isAppInForeground) {
+            if (!isAppInForeground || !showPreviewImg) return@LaunchedEffect
+            while (true) {
                 refreshPreviewOnce()
                 delay(1500L)
             }
@@ -546,8 +559,10 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                                         "{\"action\":\"remote_click\",\"world\":\"${activeSpec.letter}\",\"nx\":$nxStr,\"ny\":$nyStr}"
                                     ).onSuccess {
                                         fetchNow()
-                                        val fromLog = status.logs.lastOrNull { it.contains("Dálkový klik") }
-                                            ?.substringAfter("]")?.trim().orEmpty()
+                                        val fromLog = status.logs.lastOrNull {
+                                            it.contains("Dálkový klik", ignoreCase = true) ||
+                                                it.contains("Dalkovy klik", ignoreCase = true)
+                                        }?.substringAfter("]")?.trim().orEmpty()
                                         lastClickInfo = fromLog.ifBlank { "👆 Klik odeslán na PC (~$approxX, $approxY)" }
                                         delay(280L)
                                         if (showPreviewImg) refreshPreviewOnce()

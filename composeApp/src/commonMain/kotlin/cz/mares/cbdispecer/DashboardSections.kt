@@ -1,14 +1,12 @@
 package cz.mares.cbdispecer
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,9 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -357,63 +352,5 @@ private fun LabeledNumberField(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth()
         )
-    }
-}
-
-@Composable
-fun PreviewAndLogsCard(
-    showPreviewImg: Boolean,
-    onTogglePreview: () -> Unit,
-    previewBitmap: ImageBitmap?,
-    showLogs: Boolean,
-    onToggleLogs: () -> Unit,
-    logs: List<String>
-) {
-    DispecerCard {
-        EqualHeightRow {
-            SecondaryTileButton(
-                label = if (showPreviewImg) "🙈 Skrýt náhled" else "📺 Náhled PC",
-                highlighted = showPreviewImg,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                onClick = onTogglePreview
-            )
-            SecondaryTileButton(
-                label = if (showLogs) "📜 Skrýt deník" else "📜 Deník PC",
-                highlighted = showLogs,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                onClick = onToggleLogs
-            )
-        }
-
-        if (showPreviewImg) {
-            if (previewBitmap != null) {
-                Image(
-                    bitmap = previewBitmap,
-                    contentDescription = "Živý náhled obrazovky PC (pouze čtení)",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                )
-            } else {
-                Text("Načítám snímek obrazovky PC...", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        if (showLogs) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-            ) {
-                val logTxt = if (logs.isEmpty()) "Žádné záznamy z PC serveru." else logs.takeLast(12).joinToString("\n")
-                Text(
-                    text = logTxt,
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(PaddingValues(10.dp))
-                )
-            }
-        }
     }
 }

@@ -3,6 +3,11 @@
 package cz.mares.cbdispecer
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import kotlin.coroutines.resume
@@ -14,6 +19,8 @@ import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSMutableURLRequest
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequestReloadIgnoringLocalCacheData
 import platform.Foundation.NSURLSession
@@ -24,6 +31,11 @@ import platform.Foundation.setHTTPBody
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.Foundation.timeIntervalSince1970
+import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationOpenSettingsURLString
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.posix.memcpy
 
 private fun nsDataToBytes(data: NSData?): ByteArray {
@@ -123,7 +135,51 @@ actual fun platformHasLocalNetworkPermission(): Boolean = true
 
 actual fun platformRequestLocalNetworkPermission() {}
 
-actual fun platformOpenAppSettings() {}
+actual fun platformOpenAppSettings() {
+    val raw = UIApplicationOpenSettingsURLString
+    if (raw.isNullOrEmpty()) return
+    val nsUrl = NSURL.URLWithString(raw) ?: return
+    UIApplication.sharedApplication.openURL(
+        nsUrl,
+        options = emptyMap<Any?, Any>(),
+        completionHandler = null
+    )
+}
 
 @Composable
 actual fun rememberPlatformPermissionRevision(): Int = 0
+
+@Composable
+actual fun rememberPlatformAppInForeground(): Boolean {
+    var inForeground by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        val center = NSNotificationCenter.defaultCenter
+        val bgObs = center.addObserverForName(
+            name = UIApplicationDidEnterBackgroundNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue
+        ) { _ ->
+            inForeground = false
+        }
+        val fgObs = center.addObserverForName(
+            name = UIApplicationWillEnterForegroundNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue
+        ) { _ ->
+            inForeground = true
+        }
+        val activeObs = center.addObserverForName(
+            name = UIApplicationDidBecomeActiveNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue
+        ) { _ ->
+            inForeground = true
+        }
+        onDispose {
+            center.removeObserver(bgObs)
+            center.removeObserver(fgObs)
+            center.removeObserver(activeObs)
+        }
+    }
+    return inForeground
+}

@@ -164,9 +164,17 @@ fun normalizeServerUrl(raw: String): String {
     if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
         s = "http://$s"
     }
-    val hostPort = s.substringAfter("://").substringBefore("/")
-    val finalHostPort = if (":" in hostPort) hostPort else "$hostPort:17580"
-    return "${s.substringBefore("://").lowercase()}://$finalHostPort"
+    val scheme = s.substringBefore("://").lowercase()
+    val afterScheme = s.substringAfter("://")
+    val hostPort = afterScheme.substringBefore("/")
+    val pathSuffix = if ("/" in afterScheme) "/" + afterScheme.substringAfter("/") else ""
+    val hasExplicitPort = if (hostPort.startsWith("[")) {
+        "]:" in hostPort
+    } else {
+        ":" in hostPort
+    }
+    val finalHostPort = if (hasExplicitPort || scheme == "https") hostPort else "$hostPort:17580"
+    return "$scheme://$finalHostPort$pathSuffix".removeSuffix("/")
 }
 
 fun compactServerHost(url: String): String =

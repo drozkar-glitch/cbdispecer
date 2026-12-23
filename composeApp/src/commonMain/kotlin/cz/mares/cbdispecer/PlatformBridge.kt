@@ -17,3 +17,6 @@ expect fun platformOpenAppSettings()
 
 @Composable
 expect fun rememberPlatformPermissionRevision(): Int
+
+@Composable
+expect fun rememberPlatformAppInForeground(): Boolean
