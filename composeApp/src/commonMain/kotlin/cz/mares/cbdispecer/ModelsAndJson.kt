@@ -82,12 +82,15 @@ data class KiRuntimeInfo(
 
 data class CbTrialInfo(
     val supported: Boolean = false,
+    val nextDaySupported: Boolean = false,
     val armed: Boolean = false,
     val busy: Boolean = false,
+    val nextDayBusy: Boolean = false,
     val phase: String = "IDLE",
     val targetWorld: String = "H",
     val trial: Int = 50,
     val trialsByWorld: kotlin.collections.Map<String, Int> = emptyMap(),
+    val nextDayTrialsByWorld: kotlin.collections.Map<String, Int> = emptyMap(),
     val lastDoneTxt: String = "",
     val note: String = ""
 )
@@ -100,6 +103,7 @@ data class WorldRuntimeInfo(
     val f9Armed: Boolean = false,
     val pendingCamps: Int = 0,
     val attrition: Int? = null,
+    val activeTrial: Int? = null,
     val maxAttrition: Int = 110,
     val ignoreLimits: Boolean = false,
     val statusText: String = "",
@@ -229,11 +233,13 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     ),
     cbTrial = CbTrialInfo(
         supported = true,
+        nextDaySupported = true,
         armed = false,
         targetWorld = "H",
         trial = 50,
         trialsByWorld = mapOf("H" to 50, "A" to 30, "B" to 23),
-        note = "Před 8:00 zkontroluje/restartuje Chrome, počká na start CB, nastaví zkoušku a předá do F9."
+        nextDayTrialsByWorld = mapOf("H" to 50),
+        note = "U zapnutého světa změní zkoušku na další den v mapě CB (T), nebo před 8:00 automaticky spustí nové kolo CB."
     ),
     targets = listOf(
         SectorTargetItem("E3A", 20, "🔒 15:13", true),
@@ -241,8 +247,8 @@ fun buildSamplePreviewStatus(): DispecerStatus = DispecerStatus(
     ),
     worlds = mapOf(
         "A" to WorldRuntimeInfo("A", online = true, windowOpen = true, inCbMap = false, f9Armed = false, attrition = 25, statusText = "Město"),
-        "B" to WorldRuntimeInfo("B", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 38, statusText = "CB aktivní"),
-        "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 84, statusText = "CB aktivní")
+        "B" to WorldRuntimeInfo("B", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 38, activeTrial = 23, statusText = "CB aktivní"),
+        "H" to WorldRuntimeInfo("H", online = true, windowOpen = true, inCbMap = true, f9Armed = true, attrition = 84, activeTrial = 50, statusText = "CB aktivní")
     ),
     logs = listOf(
         "[09:30:02] Server i zkratky aktivni (F9 zapne/vypne aktualni svet • priorita H)",
@@ -447,17 +453,31 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
                 }
             }
         }
+        val ndByWMap = LinkedHashMap<String, Int>()
+        val ndByWObj = cbtObj.obj("nextDayTrialsByWorld")
+        if (ndByWObj != null) {
+            for (k in ndByWObj.fields.keys) {
+                val cleanK = k.trim().uppercase()
+                val v = ndByWObj.intOrNull(k)
+                if (cleanK.isNotEmpty() && v != null) {
+                    ndByWMap[cleanK] = v.coerceIn(1, 50)
+                }
+            }
+        }
         val tgtW = findWorldSpec(cbtObj.str("targetWorld", "H")).letter
         val trVal = cbtObj.int("trial", 50).coerceIn(1, 50)
         if (!byWMap.containsKey(tgtW)) byWMap[tgtW] = trVal
         CbTrialInfo(
             supported = cbtObj.bool("supported", true),
+            nextDaySupported = cbtObj.bool("nextDaySupported", false),
             armed = cbtObj.bool("armed", false),
             busy = cbtObj.bool("busy", false),
+            nextDayBusy = cbtObj.bool("nextDayBusy", false),
             phase = cbtObj.str("phase", "IDLE"),
             targetWorld = tgtW,
             trial = trVal,
             trialsByWorld = byWMap,
+            nextDayTrialsByWorld = ndByWMap,
             lastDoneTxt = cbtObj.str("lastDoneTxt", ""),
             note = cbtObj.str("note", "")
         )
@@ -505,6 +525,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
             f9Armed = wo.bool("f9Armed", ltr in watchedSet),
             pendingCamps = wo.int("pendingCamps", 0),
             attrition = wo.intOrNull("attrition"),
+            activeTrial = wo.intOrNull("activeTrial"),
             maxAttrition = wo.int("maxAttrition", 110),
             ignoreLimits = wo.bool("ignoreLimits", false),
             statusText = wo.str("statusText", ""),
@@ -523,6 +544,7 @@ fun parseDispecerStatusJson(rawJson: String): DispecerStatus {
             f9Armed = autoOn,
             pendingCamps = tel?.int("pendingCampsCount", 0) ?: 0,
             attrition = tel?.intOrNull("attrition"),
+            activeTrial = tel?.intOrNull("activeTrial"),
             maxAttrition = tel?.int("maxAttrition", 110) ?: 110,
             ignoreLimits = tel?.bool("ignoreLimits", false) ?: false,
             statusText = tel?.str("statusText", "").orEmpty(),

@@ -4,7 +4,7 @@
 **CB Dispečer PM** (`cz.mares.cbdispecer`) je mobilní multiplatformní aplikace (Android + iOS) v Kotlin Multiplatform a Compose Multiplatform (Material 3) sloužící jako dálkový dispečink pro PC server **`PmCbDispecer`** (automatizace Forge of Empires na českých světech `cz1`–`cz8`, tj. Světy `A`–`H` s prioritou `H`):
 
 - **Cechovní bitvy (CB • F9) a správa světů:** Přehled běžících oken světů `A`–`H`, zapnutí/pozastavení F9 autopilota (včetně souběžného hlídání více světů), nouzový STOP, vstup do CB z města, srovnání mapy na LT, přepínání režimu terčů, oblehy a limity oslabení / postihu % / rezervy.
-- **Automatický start kola CB a Zkouška (1–50):** Naplánování startu nového kola CB pro vybraný svět a uložení či aktivace úrovně Zkoušky (`1` až `50`).
+- **Automatický start kola CB a Zkouška (1–50):** Přímá změna úrovně Zkoušky (`1` až `50`) na další den (od půlnoci) u zapnutého světa přes klávesu `T` v mapě CB i naplánování automatického startu nového kola CB před 8:00.
 - **Kvantové invaze (KI • F6):** Dálkové zapnutí/pozastavení KI Automatu (Artilerie) a vstup do mapy KI přes doraz RT.
 - **Správa PC, Chrome Watchdog a Wake-on-LAN:** Zhasnutí/rozsvícení displeje notebooku, automatický či okamžitý restart okna Chrome při nečinnosti a probuzení spícího PC přes UDP Magic Packet (LAN i VPN profily).
 - **Živý náhled obrazovky PC a dálkový klik:** Přenos snímku obrazovky PC s výřezy zoomu (`Celá`, `Střed`, `Levá`, `Pravá`), chráněným vzdáleným kliknutím do PC a výpisem deníku serveru.
@@ -31,6 +31,8 @@
 - `iosApp/project.yml`, `iosApp/iosApp/Info.plist` — Konfigurace iOS cíle pro XcodeGen.
 
 ## 4. Poslední hotové změny
+- **2026-12-23 (odpoledne):** Přidána možnost změnit u zapnutého světa Zkoušku (`1–50`) na další den (platnou od půlnoci času serveru):
+  1. V `CbTrialSection.kt`, `ModelsAndJson.kt` a `App.kt` doplněno zobrazení stavu zapnutého světa, dnešní aktivní zkoušky (`activeTrial`) i naplánované zkoušky na další den (`nextDayTrialsByWorld`) a tlačítko **`📅 Změnit na další den (T)`** volající akci `set_next_day_trial` na PC serveru `PmCbDispecer`.
 - **2026-12-23:** Kompletní revize a optimalizace aplikace:
   1. Automatické pozastavení pollingu `/api/status` i stahování `/api/screenshot.jpg` při odchodu aplikace na pozadí a okamžité obnovení při návratu do popředí (`rememberPlatformAppInForeground`).
   2. Zrychlení detekce spícího/offline PC na Androidu odstraněním duplicitního 6s síťového fallbacku v `PlatformBridge.android.kt` v situaci, kdy domácí Wi‑Fi už je výchozí aktivní sítí bez VPN (při 100% zachování Wi‑Fi + VPN routingu).

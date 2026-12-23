@@ -1,6 +1,7 @@
 package cz.mares.cbdispecer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
@@ -34,18 +37,29 @@ private fun CbtWorldChip(
     spec: FoeWorldSpec,
     selected: Boolean,
     enabled: Boolean,
+    isRunning: Boolean,
     savedTrial: Int?,
+    nextDayTrial: Int?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(10.dp)
-    val borderCol = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+    val borderCol = when {
+        selected -> MaterialTheme.colorScheme.primary
+        isRunning -> OkGreenBright.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outline
+    }
     val bgCol = if (selected) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     } else {
         MaterialTheme.colorScheme.surfaceVariant
     }
     val txtCol = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val subTxt = when {
+        nextDayTrial != null -> "Zítra $nextDayTrial"
+        savedTrial != null -> "Zk. $savedTrial"
+        else -> spec.czCode
+    }
 
     Surface(
         modifier = modifier
@@ -62,18 +76,29 @@ private fun CbtWorldChip(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isRunning) OkGreenBright else MaterialTheme.colorScheme.outline)
+                )
+                Text(
+                    text = "Svět ${spec.letter}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = txtCol,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
-                text = "Svět ${spec.letter}",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = txtCol,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (savedTrial != null) "Zk. $savedTrial" else spec.czCode,
+                text = subTxt,
                 fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (nextDayTrial != null) OkGreenBright else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -120,16 +145,23 @@ fun CbTrialSectionCard(
     onSelectTrialWorld: (String) -> Unit,
     onTrialInputChange: (String) -> Unit,
     onSaveTrial: (String, Int) -> Unit,
+    onSetNextDayTrial: (String, Int) -> Unit,
     onArmTrial: (String, Int) -> Unit,
     onDisarmTrial: () -> Unit
 ) {
     val cbt = status.cbTrial
     val armed = cbt.armed
-    val worldSpec = findWorldSpec(if (armed) cbt.targetWorld else selectedTrialWorld)
+    val ndBusy = cbt.nextDayBusy
+    val controlsLocked = armed || cbt.busy || ndBusy
+    val worldSpec = findWorldSpec(if (armed || ndBusy) cbt.targetWorld else selectedTrialWorld)
     val parsedTrial = (trialInput.toIntOrNull() ?: cbt.trial).coerceIn(1, 50)
+    val worldRt = status.worlds[worldSpec.letter]
+    val isWorldRunning = worldRt?.windowOpen == true || worldRt?.online == true
+    val todayTrial = worldRt?.activeTrial ?: if (status.telemetryWorld == worldSpec.letter) status.activeTrial else null
+    val scheduledNextTrial = cbt.nextDayTrialsByWorld[worldSpec.letter]
 
     fun stepTrial(delta: Int) {
-        if (armed) return
+        if (controlsLocked) return
         val next = (parsedTrial + delta).coerceIn(1, 50)
         onTrialInputChange(next.toString())
     }
@@ -141,20 +173,38 @@ fun CbTrialSectionCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "🎯 Start kola CB a Zkouška (1 až 50)",
+                text = "🎯 Zkouška CB (1 až 50) a Start kola",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            val pillTxt = if (armed) "🟢 AKTIVNÍ (${cbt.targetWorld} • Zk. ${cbt.trial})" else "⏸ VYPNUTO"
-            val pillCol = if (armed) OkGreenBright else MaterialTheme.colorScheme.outline
+            val pillTxt: String
+            val pillCol: Color
+            when {
+                ndBusy -> {
+                    pillTxt = "📅 MĚNÍM (${cbt.targetWorld} • Zk. ${cbt.trial})"
+                    pillCol = AccentCyanLight
+                }
+                armed -> {
+                    pillTxt = "🟢 START (${cbt.targetWorld} • Zk. ${cbt.trial})"
+                    pillCol = OkGreenBright
+                }
+                todayTrial != null -> {
+                    pillTxt = "Dnes Zk. $todayTrial"
+                    pillCol = OkGreenBright
+                }
+                else -> {
+                    pillTxt = "⏸ VYPNUTO"
+                    pillCol = MaterialTheme.colorScheme.outline
+                }
+            }
             StatusPill(text = pillTxt, borderColor = pillCol, textColor = pillCol)
         }
 
         Text(
-            text = "Svět pro automatický start kola CB:",
+            text = "Vyber svět pro změnu zkoušky na další den (T) nebo start nového kola:",
             fontSize = 11.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -167,11 +217,14 @@ fun CbTrialSectionCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 for (spec in rowSpecs) {
+                    val rt = status.worlds[spec.letter]
                     CbtWorldChip(
                         spec = spec,
                         selected = spec.letter == worldSpec.letter,
-                        enabled = !armed,
+                        enabled = !controlsLocked,
+                        isRunning = rt?.windowOpen == true || rt?.online == true,
                         savedTrial = cbt.trialsByWorld[spec.letter],
+                        nextDayTrial = cbt.nextDayTrialsByWorld[spec.letter],
                         modifier = Modifier.weight(1f),
                         onClick = { onSelectTrialWorld(spec.letter) }
                     )
@@ -179,17 +232,34 @@ fun CbTrialSectionCard(
             }
         }
 
+        val worldStateLine = buildString {
+            if (isWorldRunning) {
+                append("🟢 ${worldSpec.title} je zapnutý")
+                if (todayTrial != null) append(" • Dnes běží Zk. $todayTrial")
+                if (scheduledNextTrial != null) append(" • Na další den: Zk. $scheduledNextTrial")
+                append(" (změna platí od půlnoci)")
+            } else {
+                append("⚪ ${worldSpec.title} není zapnutý • pro změnu na další den (klávesa T) ho nejprve otevři")
+            }
+        }
+        Text(
+            text = worldStateLine,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isWorldRunning) OkGreenBright else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TrialStepButton("-5", enabled = !armed, modifier = Modifier.weight(0.85f)) { stepTrial(-5) }
-            TrialStepButton("-1", enabled = !armed, modifier = Modifier.weight(0.85f)) { stepTrial(-1) }
+            TrialStepButton("-5", enabled = !controlsLocked, modifier = Modifier.weight(0.85f)) { stepTrial(-5) }
+            TrialStepButton("-1", enabled = !controlsLocked, modifier = Modifier.weight(0.85f)) { stepTrial(-1) }
             OutlinedTextField(
-                value = if (armed) cbt.trial.toString() else trialInput,
+                value = if (armed || ndBusy) cbt.trial.toString() else trialInput,
                 onValueChange = { raw ->
-                    if (!armed) {
+                    if (!controlsLocked) {
                         val digits = raw.filter { it.isDigit() }.take(2)
                         val num = digits.toIntOrNull()
                         onTrialInputChange(
@@ -202,22 +272,50 @@ fun CbTrialSectionCard(
                         )
                     }
                 },
-                enabled = !armed,
+                enabled = !controlsLocked,
                 singleLine = true,
                 label = { Text("Zkouška") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1.4f)
             )
-            TrialStepButton("+1", enabled = !armed, modifier = Modifier.weight(0.85f)) { stepTrial(1) }
-            TrialStepButton("+5", enabled = !armed, modifier = Modifier.weight(0.85f)) { stepTrial(5) }
+            TrialStepButton("+1", enabled = !controlsLocked, modifier = Modifier.weight(0.85f)) { stepTrial(1) }
+            TrialStepButton("+5", enabled = !controlsLocked, modifier = Modifier.weight(0.85f)) { stepTrial(5) }
         }
+
+        val canChangeNextDay = status.online && isWorldRunning && !controlsLocked
+        val nextDayLabel = when {
+            ndBusy -> "⏳ Nastavuji Zkoušku ${cbt.trial} v mapě CB (klávesa T)..."
+            isWorldRunning -> "📅 Změnit na další den (T • ${worldSpec.title}: Zk. $parsedTrial)"
+            else -> "📅 Změnit na další den (T) — otevři ${worldSpec.title}"
+        }
+        ActionTileButton(
+            label = nextDayLabel,
+            containerColor = when {
+                ndBusy -> WarnAmber
+                canChangeNextDay -> AccentCyanLight
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            },
+            contentColor = if (ndBusy || canChangeNextDay) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            borderColor = when {
+                ndBusy -> WarnAmber
+                canChangeNextDay -> AccentCyanLight
+                else -> MaterialTheme.colorScheme.outline
+            },
+            modifier = Modifier.fillMaxWidth().alpha(if (canChangeNextDay || ndBusy) 1f else 0.6f),
+            onClick = {
+                if (canChangeNextDay) {
+                    onTrialInputChange(parsedTrial.toString())
+                    onSetNextDayTrial(worldSpec.letter, parsedTrial)
+                }
+            }
+        )
 
         EqualHeightRow {
             SecondaryTileButton(
                 label = "💾 Uložit (${worldSpec.letter}: $parsedTrial)",
-                modifier = Modifier.weight(1f).fillMaxHeight().alpha(if (armed) 0.5f else 1f),
+                modifier = Modifier.weight(1f).fillMaxHeight().alpha(if (controlsLocked) 0.5f else 1f),
                 onClick = {
-                    if (!armed) {
+                    if (!controlsLocked) {
                         onTrialInputChange(parsedTrial.toString())
                         onSaveTrial(worldSpec.letter, parsedTrial)
                     }
@@ -227,13 +325,15 @@ fun CbTrialSectionCard(
                 label = if (armed) "⏹ Zrušit start CB" else "🎯 Zapnout start CB",
                 containerColor = if (armed) WarnAmber else OkGreen,
                 contentColor = Color.White,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
+                modifier = Modifier.weight(1f).fillMaxHeight().alpha(if (ndBusy) 0.5f else 1f),
                 onClick = {
-                    if (armed) {
-                        onDisarmTrial()
-                    } else {
-                        onTrialInputChange(parsedTrial.toString())
-                        onArmTrial(worldSpec.letter, parsedTrial)
+                    if (!ndBusy) {
+                        if (armed) {
+                            onDisarmTrial()
+                        } else {
+                            onTrialInputChange(parsedTrial.toString())
+                            onArmTrial(worldSpec.letter, parsedTrial)
+                        }
                     }
                 }
             )
@@ -241,15 +341,21 @@ fun CbTrialSectionCard(
 
         val infoTxt = when {
             status.online && !cbt.supported ->
-                "Pro automatický start kola CB a nastavení zkoušky nainstaluj aktualizovaný PC server PmCbDispecer."
+                "Pro změnu zkoušky a automatický start kola CB nainstaluj aktualizovaný PC server PmCbDispecer."
+            status.online && cbt.supported && !cbt.nextDaySupported ->
+                "Pro přímou změnu zkoušky na další den přes klávesu T aktualizuj PC server PmCbDispecer."
             cbt.note.isNotBlank() -> cbt.note
             else ->
-                "Před 8:00 zkontroluje/restartuje Chrome, počká na start CB (i po 8:05), nastaví zkoušku 1 až 50 a předá do F9."
+                "Tlačítko 📅 otevře v mapě CB zkoušky klávesou T, nalistuje zkoušku 1 až 50 na další den (od půlnoci) a zavře okno."
         }
         Text(
             text = infoTxt,
             fontSize = 11.5.sp,
-            color = if (status.online && !cbt.supported) WarnAmber else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (status.online && (!cbt.supported || !cbt.nextDaySupported)) {
+                WarnAmber
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
         )
     }
 }

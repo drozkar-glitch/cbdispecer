@@ -169,7 +169,7 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                     setFeedback("")
                 }
             }
-            if (parsed.cbTrial.supported && (!cbtSyncedOnce || parsed.cbTrial.armed)) {
+            if (parsed.cbTrial.supported && (!cbtSyncedOnce || parsed.cbTrial.armed || parsed.cbTrial.nextDayBusy)) {
                 cbtWorld = findWorldSpec(parsed.cbTrial.targetWorld).letter
                 cbtTrialInput = parsed.cbTrial.trial.toString()
                 cbtSyncedOnce = true
@@ -420,8 +420,10 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                         onSelectTrialWorld = { w ->
                             val cleanW = findWorldSpec(w).letter
                             cbtWorld = cleanW
-                            status.cbTrial.trialsByWorld[cleanW]?.let { savedTr ->
-                                cbtTrialInput = savedTr.toString()
+                            val remembered = status.cbTrial.nextDayTrialsByWorld[cleanW]
+                                ?: status.cbTrial.trialsByWorld[cleanW]
+                            if (remembered != null) {
+                                cbtTrialInput = remembered.toString()
                             }
                         },
                         onTrialInputChange = { next -> cbtTrialInput = next },
@@ -429,6 +431,13 @@ fun App(isPreview: Boolean = false, forceDarkPreview: Boolean? = null) {
                             sendAction(
                                 "{\"action\":\"save_cb_trial\",\"world\":\"$w\",\"trial\":$tr}",
                                 "💾 Uložena Zkouška $tr pro Svět $w"
+                            )
+                        },
+                        onSetNextDayTrial = { w, tr ->
+                            val wSpec = findWorldSpec(w)
+                            sendAction(
+                                "{\"action\":\"set_next_day_trial\",\"world\":\"$w\",\"trial\":$tr}",
+                                "📅 ${wSpec.title}: Otevírám zkoušky v mapě CB (T) → Zkouška $tr na další den..."
                             )
                         },
                         onArmTrial = { w, tr ->
@@ -619,7 +628,13 @@ private fun HeaderAndServerCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val dotCol = if (!status.online) ErrRed else if (status.autoToggle || status.ki.active || status.cbTrial.armed) OkGreenBright else WarnAmber
+            val dotCol = if (!status.online) {
+                ErrRed
+            } else if (status.autoToggle || status.ki.active || status.cbTrial.armed || status.cbTrial.nextDayBusy) {
+                OkGreenBright
+            } else {
+                WarnAmber
+            }
             Box(Modifier.size(11.dp).clip(CircleShape).background(dotCol))
             Shield3DLogo(Modifier.size(32.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -737,7 +752,13 @@ private fun StatusSummaryCard(
                 else -> "⏸ F9: VYPNUTO"
             }
             StatusPill(f9Txt, f9Col, f9Col)
-            if (status.cbTrial.armed) {
+            if (status.cbTrial.nextDayBusy) {
+                StatusPill(
+                    "📅 Zkouška T: ${status.cbTrial.targetWorld} (Zk. ${status.cbTrial.trial})",
+                    AccentCyanLight,
+                    AccentCyanLight
+                )
+            } else if (status.cbTrial.armed) {
                 StatusPill(
                     "🎯 Start CB: ${status.cbTrial.targetWorld} (Zk. ${status.cbTrial.trial})",
                     OkGreenBright,
@@ -767,6 +788,7 @@ private fun StatusSummaryCard(
 
         val headline = when {
             !status.online -> status.engineNote
+            status.cbTrial.nextDayBusy -> status.cbTrial.note.ifBlank { "📅 Nastavuji zkoušku na další den v mapě CB (T)..." }
             status.cbTrial.armed -> status.cbTrial.note.ifBlank { "🎯 Čekám na start kola CB a nastavení zkoušky..." }
             status.ki.active -> status.ki.note.ifBlank { "⚡ KI Automat běží (Artilerie + 10/10 zdraví)" }
             !telemetryMatchesWorld -> "${activeSpec.title} (${activeSpec.czCode}) zatím neposílá data • otevři ho v novém okně"
